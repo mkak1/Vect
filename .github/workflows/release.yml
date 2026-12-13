@@ -1,0 +1,44 @@
+name: Build Portable Windows Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri app (no bundle)
+        run: npx tauri build --no-bundle
+
+      - name: Package Portable ZIP
+        shell: pwsh
+        run: |
+          $dist = "vect-portable-win64"
+          New-Item -ItemType Directory -Force -Path "$dist/data/Boxes"
+          New-Item -ItemType Directory -Force -Path "$dist/data/themes"
+          Copy-Item "src-tauri/target/release/vect.exe" "$dist/Vect.exe"
+          Copy-Item "LICENSE" "$dist/LICENSE"
+          Copy-Item "README.md" "$dist/README.md"
+          Compress-Archive -Path "$dist" -DestinationPath "vect-portable-win64.zip" -Force
+
+      - name: Upload Portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vect-portable-win64
+          path: vect-portable-win64.zip

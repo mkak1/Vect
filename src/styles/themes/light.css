@@ -1,0 +1,19 @@
+/* Built-in Light Theme — Override any variable in data/themes/custom.css */
+:root {
+  --bg-app: #f0f2f5;
+  --bg-panel: #ffffff;
+  --bg-surface: #f7f8fa;
+  --bg-canvas-card: #ffffff;
+  --bg-hover: #e8ecf2;
+  --border-color: #dce0e8;
+  --text-primary: #181a1f;
+  --text-muted: #646b78;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-text: #ffffff;
+  --danger: #dc2626;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.08);
+}
