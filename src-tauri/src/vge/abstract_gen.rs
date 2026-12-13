@@ -1,38 +1,39 @@
 use rand::Rng;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use super::{Complexity, PathElement};
 
-/// Generates abstract vector compositions (mix of open-path strokes & closed brutalist/modular shapes).
+/// Generates abstract vector compositions across 6 distinct open & closed algorithms.
 pub fn generate_abstract<R: Rng>(
     rng: &mut R,
     complexity: Complexity,
     palette: &[String],
+    variant_override: Option<usize>,
 ) -> Vec<PathElement> {
-    let variant = rng.gen_range(0..3);
+    let variant = variant_override.unwrap_or_else(|| rng.gen_range(0..6)) % 6;
     let mut elements = Vec::new();
 
     match variant {
-        // Variant 0: Open-path Flow-Field / Parallel Cubic Bézier Ribbons
+        // 0: Open-path Flow-Field Cubic Bézier Ribbons
         0 => {
             let strands = match complexity {
                 Complexity::Simple => rng.gen_range(3..5),
                 Complexity::Balanced => rng.gen_range(5..9),
-                Complexity::Intricate => rng.gen_range(9..14),
+                Complexity::Intricate => rng.gen_range(9..15),
             };
 
-            let x0 = rng.gen_range(40.0..100.0);
-            let y0 = rng.gen_range(70.0..330.0);
-            let x3 = rng.gen_range(300.0..360.0);
-            let y3 = rng.gen_range(70.0..330.0);
+            let x0: f64 = rng.gen_range(40.0..100.0);
+            let y0: f64 = rng.gen_range(70.0..330.0);
+            let x3: f64 = rng.gen_range(300.0..360.0);
+            let y3: f64 = rng.gen_range(70.0..330.0);
 
-            let c1x = rng.gen_range(90.0..220.0);
-            let c1y = rng.gen_range(30.0..370.0);
-            let c2x = rng.gen_range(180.0..310.0);
-            let c2y = rng.gen_range(30.0..370.0);
+            let c1x: f64 = rng.gen_range(90.0..220.0);
+            let c1y: f64 = rng.gen_range(30.0..370.0);
+            let c2x: f64 = rng.gen_range(180.0..310.0);
+            let c2y: f64 = rng.gen_range(30.0..370.0);
 
-            let dx_step = rng.gen_range(-10.0..10.0);
-            let dy_step = rng.gen_range(10.0..20.0);
+            let dx_step: f64 = rng.gen_range(-10.0..10.0);
+            let dy_step: f64 = rng.gen_range(10.0..20.0);
             let half = (strands as f64 - 1.0) / 2.0;
 
             for i in 0..strands {
@@ -57,7 +58,7 @@ pub fn generate_abstract<R: Rng>(
                 });
             }
         }
-        // Variant 1: Truchet-style Modular Quarter-Arcs (open paths + optional closed accent)
+        // 1: Truchet-style Modular Quarter-Arcs (open paths)
         1 => {
             let grid = match complexity {
                 Complexity::Simple => 2,
@@ -131,8 +132,8 @@ pub fn generate_abstract<R: Rng>(
                 }
             }
         }
-        // Variant 2: Constructive Brutalist Cluster (closed wedges, capsules & blocks)
-        _ => {
+        // 2: Constructive Brutalist Cluster (closed wedges, capsules & shards)
+        2 => {
             let pieces = match complexity {
                 Complexity::Simple => 3,
                 Complexity::Balanced => 5,
@@ -147,7 +148,6 @@ pub fn generate_abstract<R: Rng>(
                 let h: f64 = rng.gen_range(34.0..110.0);
 
                 let d = match kind {
-                    // Angled quadrilateral / brutalist shard
                     0 => {
                         let skew: f64 = rng.gen_range(-28.0..28.0);
                         format!(
@@ -162,7 +162,6 @@ pub fn generate_abstract<R: Rng>(
                             cy + h / 2.0
                         )
                     }
-                    // Quarter-circle wedge
                     1 => {
                         let r = w.min(h) * 0.85;
                         let quad = rng.gen_range(0..4) as f64 * FRAC_PI_2;
@@ -175,7 +174,6 @@ pub fn generate_abstract<R: Rng>(
                             cx, cy, x1, y1, r, r, x2, y2
                         )
                     }
-                    // Rounded capsule / pill
                     _ => {
                         let r = (h / 2.0).min(w / 2.0);
                         let hw = (w / 2.0).max(r + 4.0);
@@ -204,6 +202,180 @@ pub fn generate_abstract<R: Rng>(
                     closed: true,
                     fill: Some(palette[i % palette.len()].clone()),
                 });
+            }
+        }
+        // 3: Kinetic Op-Art Eccentric Rings & Wave Interference (open + closed)
+        3 => {
+            let rings = match complexity {
+                Complexity::Simple => 5,
+                Complexity::Balanced => 8,
+                Complexity::Intricate => 12,
+            };
+            let drift_angle = rng.gen_range(0.0..TAU);
+            let drift_dist = rng.gen_range(28.0..56.0);
+            let start_angle = rng.gen_range(0.0..TAU);
+            let arc_span = rng.gen_range(3.2..5.4);
+
+            for i in 0..rings {
+                let t = i as f64 / (rings - 1).max(1) as f64;
+                let r = 148.0 - t * 124.0;
+                let cx = 200.0 + drift_dist * t * drift_angle.cos();
+                let cy = 200.0 + drift_dist * t * drift_angle.sin();
+                let a0 = start_angle + t * 0.9;
+                let a1 = a0 + arc_span;
+                let large_arc = if arc_span > std::f64::consts::PI { 1 } else { 0 };
+                let x0 = cx + r * a0.cos();
+                let y0 = cy + r * a0.sin();
+                let x1 = cx + r * a1.cos();
+                let y1 = cy + r * a1.sin();
+
+                elements.push(PathElement {
+                    d: format!(
+                        "M {:.2} {:.2} A {:.2} {:.2} 0 {} 1 {:.2} {:.2}",
+                        x0, y0, r, r, large_arc, x1, y1
+                    ),
+                    closed: false,
+                    fill: None,
+                });
+            }
+        }
+        // 4: Bauhaus / Suprematist Geometric Balance (closed)
+        4 => {
+            let count = match complexity {
+                Complexity::Simple => 4,
+                Complexity::Balanced => 6,
+                Complexity::Intricate => 9,
+            };
+            let grid_pts = [90.0, 145.0, 200.0, 255.0, 310.0];
+
+            for i in 0..count {
+                let gx = grid_pts[rng.gen_range(0..grid_pts.len())];
+                let gy = grid_pts[rng.gen_range(0..grid_pts.len())];
+                let size: f64 = rng.gen_range(40.0..110.0);
+                let kind = rng.gen_range(0..3);
+
+                let d = match kind {
+                    // Circle (2 half-arcs)
+                    0 => {
+                        let r = size * 0.45;
+                        format!(
+                            "M {:.2} {:.2} A {:.2} {:.2} 0 1 0 {:.2} {:.2} A {:.2} {:.2} 0 1 0 {:.2} {:.2} Z",
+                            gx - r,
+                            gy,
+                            r,
+                            r,
+                            gx + r,
+                            gy,
+                            r,
+                            r,
+                            gx - r,
+                            gy
+                        )
+                    }
+                    // Half-circle / arch
+                    1 => {
+                        let r = size * 0.6;
+                        let rot = rng.gen_range(0..4) as f64 * FRAC_PI_2;
+                        let x0 = gx + r * rot.cos();
+                        let y0 = gy + r * rot.sin();
+                        let x1 = gx - r * rot.cos();
+                        let y1 = gy - r * rot.sin();
+                        format!(
+                            "M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z",
+                            x0, y0, r, r, x1, y1
+                        )
+                    }
+                    // Right triangle
+                    _ => {
+                        let s = size * 0.65;
+                        let flip_x = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
+                        let flip_y = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
+                        format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                            gx,
+                            gy,
+                            gx + s * flip_x,
+                            gy,
+                            gx,
+                            gy + s * flip_y
+                        )
+                    }
+                };
+
+                elements.push(PathElement {
+                    d,
+                    closed: true,
+                    fill: Some(palette[i % palette.len()].clone()),
+                });
+            }
+        }
+        // 5: Recursive Mondrian / BSP Architectural Subdivision (closed)
+        _ => {
+            let splits = match complexity {
+                Complexity::Simple => 3,
+                Complexity::Balanced => 6,
+                Complexity::Intricate => 10,
+            };
+            let mut rects = vec![(56.0_f64, 56.0_f64, 288.0_f64, 288.0_f64)];
+
+            for _ in 0..splits {
+                let idx = rng.gen_range(0..rects.len());
+                let (x, y, w, h) = rects[idx];
+                if w < 52.0 && h < 52.0 {
+                    continue;
+                }
+                rects.swap_remove(idx);
+                let split_vert = if w > h * 1.25 {
+                    true
+                } else if h > w * 1.25 {
+                    false
+                } else {
+                    rng.gen_bool(0.5)
+                };
+
+                let ratio: f64 = rng.gen_range(0.32..0.68);
+                if split_vert && w >= 52.0 {
+                    let w1 = w * ratio;
+                    rects.push((x, y, w1, h));
+                    rects.push((x + w1, y, w - w1, h));
+                } else if h >= 52.0 {
+                    let h1 = h * ratio;
+                    rects.push((x, y, w, h1));
+                    rects.push((x, y + h1, w, h - h1));
+                } else {
+                    rects.push((x, y, w, h));
+                }
+            }
+
+            for (i, (x, y, w, h)) in rects.into_iter().enumerate() {
+                // Occasionally split a cell diagonally for dynamic tension
+                if rng.gen_bool(0.28) {
+                    elements.push(PathElement {
+                        d: format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                            x, y, x + w, y, x, y + h
+                        ),
+                        closed: true,
+                        fill: Some(palette[i % palette.len()].clone()),
+                    });
+                    elements.push(PathElement {
+                        d: format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                            x + w, y, x + w, y + h, x, y + h
+                        ),
+                        closed: true,
+                        fill: Some(palette[(i + 1) % palette.len()].clone()),
+                    });
+                } else {
+                    elements.push(PathElement {
+                        d: format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                            x, y, x + w, y, x + w, y + h, x, y + h
+                        ),
+                        closed: true,
+                        fill: Some(palette[i % palette.len()].clone()),
+                    });
+                }
             }
         }
     }

@@ -4,6 +4,7 @@ pub mod geometric;
 pub mod organic;
 
 use rand::rngs::StdRng;
+use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 
@@ -87,14 +88,14 @@ fn render_svg(elements: &[PathElement], stroke_width: f64) -> String {
     )
 }
 
-pub fn generate_one(params: &GenerateParams, seed: u64) -> GeneratedShape {
+pub fn generate_one(params: &GenerateParams, seed: u64, variant: Option<usize>) -> GeneratedShape {
     let mut rng = StdRng::seed_from_u64(seed);
     let palette = color::generate_palette(&mut rng, params.color_theory, 6);
 
     let elements = match params.mode {
-        ShapeMode::Organic => organic::generate_organic(&mut rng, params.complexity, &palette),
-        ShapeMode::Geometric => geometric::generate_geometric(&mut rng, params.complexity, &palette),
-        ShapeMode::Abstract => abstract_gen::generate_abstract(&mut rng, params.complexity, &palette),
+        ShapeMode::Organic => organic::generate_organic(&mut rng, params.complexity, &palette, variant),
+        ShapeMode::Geometric => geometric::generate_geometric(&mut rng, params.complexity, &palette, variant),
+        ShapeMode::Abstract => abstract_gen::generate_abstract(&mut rng, params.complexity, &palette, variant),
     };
 
     GeneratedShape {
@@ -105,12 +106,19 @@ pub fn generate_one(params: &GenerateParams, seed: u64) -> GeneratedShape {
     }
 }
 
+/// Generates 4 shapes using 4 distinct shuffled sub-algorithms so every 2x2 batch
+/// shows genuine structural variety.
 pub fn generate_batch(params: &GenerateParams) -> Vec<GeneratedShape> {
     let mut master = rand::thread_rng();
-    (0..4)
-        .map(|_| {
+    let mut variants = vec![0usize, 1, 2, 3, 4, 5];
+    variants.shuffle(&mut master);
+
+    variants
+        .into_iter()
+        .take(4)
+        .map(|variant| {
             let seed: u64 = master.gen();
-            generate_one(params, seed)
+            generate_one(params, seed, Some(variant))
         })
         .collect()
 }

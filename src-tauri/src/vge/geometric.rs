@@ -86,28 +86,28 @@ fn star_path(cx: f64, cy: f64, points: usize, outer_r: f64, inner_r: f64, rot: f
     d
 }
 
-/// Generates closed geometric & symmetrical multi-path shapes.
-/// Symmetrical orbits share colors from `palette` so complex shapes look balanced.
+/// Generates closed geometric & symmetrical multi-path shapes across 6 algorithms.
 pub fn generate_geometric<R: Rng>(
     rng: &mut R,
     complexity: Complexity,
     palette: &[String],
+    variant_override: Option<usize>,
 ) -> Vec<PathElement> {
-    let variant = rng.gen_range(0..3);
+    let variant = variant_override.unwrap_or_else(|| rng.gen_range(0..6)) % 6;
     let mut elements = Vec::new();
 
     match variant {
-        // Variant 0: Concentric Superformula Layers
+        // 0: Concentric Superformula Layers
         0 => {
             let layers = match complexity {
                 Complexity::Simple => 2,
                 Complexity::Balanced => 3,
                 Complexity::Intricate => 5,
             };
-            let m = rng.gen_range(3..11) as f64;
-            let n1 = rng.gen_range(0.4..4.5);
-            let n2 = rng.gen_range(0.5..5.0);
-            let n3 = rng.gen_range(0.5..5.0);
+            let m = rng.gen_range(3..12) as f64;
+            let n1 = rng.gen_range(0.35..4.5);
+            let n2 = rng.gen_range(0.45..5.0);
+            let n3 = rng.gen_range(0.45..5.0);
             let base_rot = rng.gen_range(0.0..TAU);
             let samples = (m as usize * 8).clamp(48, 96);
 
@@ -130,7 +130,7 @@ pub fn generate_geometric<R: Rng>(
                 });
             }
         }
-        // Variant 1: Radial Symmetrical Faceted Rosette (diamond/kite petals in orbits)
+        // 1: Radial Symmetrical Faceted Rosette
         1 => {
             let symmetry = match complexity {
                 Complexity::Simple => rng.gen_range(4..7),
@@ -144,10 +144,8 @@ pub fn generate_geometric<R: Rng>(
             };
             let base_rot = rng.gen_range(0.0..TAU);
 
-            // Outer backing polygon
-            let outer_d = polygon_path(200.0, 200.0, symmetry, 152.0, base_rot);
             elements.push(PathElement {
-                d: outer_d,
+                d: polygon_path(200.0, 200.0, symmetry, 152.0, base_rot),
                 closed: true,
                 fill: Some(palette[0].clone()),
             });
@@ -159,7 +157,6 @@ pub fn generate_geometric<R: Rng>(
                 let spread = (TAU / symmetry as f64) * 0.38;
                 let ring_rot = base_rot + (ring as f64) * (TAU / (symmetry as f64 * 2.0));
 
-                // All petals in the same ring share the same color (or alternate cleanly)
                 let color_a = palette[(ring + 1) % palette.len()].clone();
                 let color_b = palette[(ring + 2) % palette.len()].clone();
 
@@ -192,42 +189,208 @@ pub fn generate_geometric<R: Rng>(
                 }
             }
 
-            // Center star cap
-            let cap = star_path(200.0, 200.0, symmetry, 34.0, 18.0, base_rot);
             elements.push(PathElement {
-                d: cap,
+                d: star_path(200.0, 200.0, symmetry, 34.0, 18.0, base_rot),
                 closed: true,
                 fill: Some(palette[palette.len() - 1].clone()),
             });
         }
-        // Variant 2: Nested Alternating Polygons & Stars
-        _ => {
-            let sides = match complexity {
-                Complexity::Simple => rng.gen_range(3..7),
-                Complexity::Balanced => rng.gen_range(5..9),
-                Complexity::Intricate => rng.gen_range(6..13),
+        // 2: Spirograph / Hypotrochoid Closed Envelope
+        2 => {
+            let petals = match complexity {
+                Complexity::Simple => rng.gen_range(5..8),
+                Complexity::Balanced => rng.gen_range(7..12),
+                Complexity::Intricate => rng.gen_range(10..17),
             };
             let layers = match complexity {
-                Complexity::Simple => 3,
-                Complexity::Balanced => 4,
-                Complexity::Intricate => 6,
+                Complexity::Simple => 2,
+                Complexity::Balanced => 3,
+                Complexity::Intricate => 4,
             };
-            let mut rot = rng.gen_range(0.0..TAU);
-            let twist = TAU / (sides as f64 * 2.0);
+            let samples = 96;
+            let base_rot = rng.gen_range(0.0..TAU);
 
             for layer in 0..layers {
-                let r = 152.0 * (1.0 - layer as f64 * (0.76 / layers as f64));
-                let d = if layer % 2 == 0 {
-                    polygon_path(200.0, 200.0, sides, r, rot)
-                } else {
-                    star_path(200.0, 200.0, sides, r, r * 0.56, rot)
-                };
+                let scale = 1.0 - layer as f64 * (0.68 / layers as f64);
+                let r_big = 100.0 * scale;
+                let r_small = r_big / petals as f64;
+                let d_offset = r_small * rng.gen_range(1.4..3.2);
+                let max_extent = (r_big - r_small + d_offset).max(1.0);
+                let norm = (150.0 * scale) / max_extent;
+
+                let mut d = String::new();
+                for i in 0..samples {
+                    let t = (i as f64 / samples as f64) * TAU;
+                    let x_raw = (r_big - r_small) * t.cos() + d_offset * ((petals as f64 - 1.0) * t).cos();
+                    let y_raw = (r_big - r_small) * t.sin() - d_offset * ((petals as f64 - 1.0) * t).sin();
+                    let rx = x_raw * base_rot.cos() - y_raw * base_rot.sin();
+                    let ry = x_raw * base_rot.sin() + y_raw * base_rot.cos();
+                    let px = 200.0 + rx * norm;
+                    let py = 200.0 + ry * norm;
+                    if i == 0 {
+                        d.push_str(&format!("M {:.2} {:.2}", px, py));
+                    } else {
+                        d.push_str(&format!(" L {:.2} {:.2}", px, py));
+                    }
+                }
+                d.push_str(" Z");
                 elements.push(PathElement {
                     d,
                     closed: true,
                     fill: Some(palette[layer % palette.len()].clone()),
                 });
-                rot += twist;
+            }
+        }
+        // 3: Sacred Star-Polygon & Orbiting Satellites (Girih-inspired)
+        3 => {
+            let n = match complexity {
+                Complexity::Simple => 6,
+                Complexity::Balanced => rng.gen_range(6..10),
+                Complexity::Intricate => rng.gen_range(8..14),
+            };
+            let base_rot = rng.gen_range(0.0..TAU);
+            let half_step = TAU / (n as f64 * 2.0);
+
+            // Outer ring of rotated squares/diamonds
+            let orbit_r = 108.0;
+            let sat_r = match complexity {
+                Complexity::Simple => 36.0,
+                Complexity::Balanced => 32.0,
+                Complexity::Intricate => 28.0,
+            };
+            for i in 0..n {
+                let a = base_rot + (i as f64 / n as f64) * TAU;
+                let cx = 200.0 + orbit_r * a.cos();
+                let cy = 200.0 + orbit_r * a.sin();
+                elements.push(PathElement {
+                    d: polygon_path(cx, cy, 4, sat_r, a),
+                    closed: true,
+                    fill: Some(palette[i % 2].clone()),
+                });
+            }
+
+            // Mid interlocking stars
+            elements.push(PathElement {
+                d: star_path(200.0, 200.0, n, 118.0, 62.0, base_rot),
+                closed: true,
+                fill: Some(palette[2 % palette.len()].clone()),
+            });
+            elements.push(PathElement {
+                d: star_path(200.0, 200.0, n, 88.0, 44.0, base_rot + half_step),
+                closed: true,
+                fill: Some(palette[3 % palette.len()].clone()),
+            });
+            elements.push(PathElement {
+                d: polygon_path(200.0, 200.0, n, 40.0, base_rot),
+                closed: true,
+                fill: Some(palette[4 % palette.len()].clone()),
+            });
+        }
+        // 4: Kaleidoscopic Low-Poly Crystal Mosaic
+        4 => {
+            let sectors = match complexity {
+                Complexity::Simple => 6,
+                Complexity::Balanced => rng.gen_range(8..12),
+                Complexity::Intricate => rng.gen_range(12..18),
+            };
+            let rings = match complexity {
+                Complexity::Simple => 2,
+                Complexity::Balanced => 3,
+                Complexity::Intricate => 4,
+            };
+            let base_rot = rng.gen_range(0.0..TAU);
+            let step_a = TAU / sectors as f64;
+
+            for ring in 0..rings {
+                let r_in = 22.0 + ring as f64 * (132.0 / rings as f64);
+                let r_out = 22.0 + (ring + 1) as f64 * (132.0 / rings as f64);
+                let twist = if ring % 2 == 1 { step_a * 0.5 } else { 0.0 };
+                let c_even = palette[(ring * 2) % palette.len()].clone();
+                let c_odd = palette[(ring * 2 + 1) % palette.len()].clone();
+
+                for s in 0..sectors {
+                    let a0 = base_rot + twist + s as f64 * step_a;
+                    let a1 = a0 + step_a;
+                    let am = a0 + step_a * 0.5;
+
+                    let p_in0 = (200.0 + r_in * a0.cos(), 200.0 + r_in * a0.sin());
+                    let p_in1 = (200.0 + r_in * a1.cos(), 200.0 + r_in * a1.sin());
+                    let p_out_m = (200.0 + r_out * am.cos(), 200.0 + r_out * am.sin());
+
+                    // Inner-facing triangle
+                    elements.push(PathElement {
+                        d: format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                            p_in0.0, p_in0.1, p_in1.0, p_in1.1, p_out_m.0, p_out_m.1
+                        ),
+                        closed: true,
+                        fill: Some(if s % 2 == 0 { c_even.clone() } else { c_odd.clone() }),
+                    });
+
+                    // Outer-facing bridging triangle
+                    if ring + 1 < rings {
+                        let a_next_m = a1 + step_a * 0.5;
+                        let p_out_next = (
+                            200.0 + r_out * a_next_m.cos(),
+                            200.0 + r_out * a_next_m.sin(),
+                        );
+                        elements.push(PathElement {
+                            d: format!(
+                                "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                                p_in1.0, p_in1.1, p_out_m.0, p_out_m.1, p_out_next.0, p_out_next.1
+                            ),
+                            closed: true,
+                            fill: Some(if s % 2 == 0 { c_odd.clone() } else { c_even.clone() }),
+                        });
+                    }
+                }
+            }
+            elements.push(PathElement {
+                d: polygon_path(200.0, 200.0, sectors, 22.0, base_rot),
+                closed: true,
+                fill: Some(palette[palette.len() - 1].clone()),
+            });
+        }
+        // 5: Scalloped Guilloché Wave-Polygons
+        _ => {
+            let lobes = match complexity {
+                Complexity::Simple => rng.gen_range(5..8),
+                Complexity::Balanced => rng.gen_range(8..13),
+                Complexity::Intricate => rng.gen_range(12..20),
+            };
+            let layers = match complexity {
+                Complexity::Simple => 2,
+                Complexity::Balanced => 3,
+                Complexity::Intricate => 5,
+            };
+            let base_rot = rng.gen_range(0.0..TAU);
+            let samples = lobes * 8;
+
+            for layer in 0..layers {
+                let scale = 1.0 - layer as f64 * (0.72 / layers as f64);
+                let base_r = 136.0 * scale;
+                let amp = base_r * rng.gen_range(0.10..0.22);
+                let phase = if layer % 2 == 1 { std::f64::consts::PI } else { 0.0 };
+
+                let mut d = String::new();
+                for i in 0..samples {
+                    let theta = (i as f64 / samples as f64) * TAU;
+                    let r = base_r + amp * (lobes as f64 * theta + phase).cos();
+                    let a = theta + base_rot;
+                    let x = 200.0 + r * a.cos();
+                    let y = 200.0 + r * a.sin();
+                    if i == 0 {
+                        d.push_str(&format!("M {:.2} {:.2}", x, y));
+                    } else {
+                        d.push_str(&format!(" L {:.2} {:.2}", x, y));
+                    }
+                }
+                d.push_str(" Z");
+                elements.push(PathElement {
+                    d,
+                    closed: true,
+                    fill: Some(palette[layer % palette.len()].clone()),
+                });
             }
         }
     }
