@@ -62,19 +62,19 @@ fn render_svg(elements: &[PathElement], stroke_width: f64) -> String {
             let fill = el.fill.as_deref().unwrap_or("#000000");
             if clamped_stroke > 0.0 {
                 paths_xml.push_str(&format!(
-                    r#"  <path d="{}" fill="{}" stroke="#000000" stroke-width="{:.2}" stroke-linejoin="round" stroke-linecap="round"/>"#,
+                    r##"  <path d="{}" fill="{}" stroke="#000000" stroke-width="{:.2}" stroke-linejoin="round" stroke-linecap="round"/>"##,
                     el.d, fill, clamped_stroke
                 ));
             } else {
                 paths_xml.push_str(&format!(
-                    r#"  <path d="{}" fill="{}" stroke="none"/>"#,
+                    r##"  <path d="{}" fill="{}" stroke="none"/>"##,
                     el.d, fill
                 ));
             }
         } else {
             let open_stroke = clamped_stroke.max(1.5);
             paths_xml.push_str(&format!(
-                r#"  <path d="{}" fill="none" stroke="#000000" stroke-width="{:.2}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+                r##"  <path d="{}" fill="none" stroke="#000000" stroke-width="{:.2}" stroke-linecap="round" stroke-linejoin="round"/>"##,
                 el.d, open_stroke
             ));
         }

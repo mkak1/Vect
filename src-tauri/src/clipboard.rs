@@ -9,8 +9,8 @@ pub fn copy_svg_to_clipboard(svg: &str) -> Result<(), String> {
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    use windows::Win32::System::Ole::CF_UNICODETEXT;
-    use windows::Win32::UI::Shell::{CF_HDROP, DROPFILES};
+    use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
+    use windows::Win32::UI::Shell::DROPFILES;
 
     // Write temporary .svg file for apps like CorelDRAW that prefer CF_HDROP
     let temp_dir = std::env::temp_dir().join("Vect");

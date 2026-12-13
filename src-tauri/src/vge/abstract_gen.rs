@@ -1,5 +1,5 @@
 use rand::Rng;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::FRAC_PI_2;
 
 use super::{Complexity, PathElement};
 
@@ -141,15 +141,15 @@ pub fn generate_abstract<R: Rng>(
 
             for i in 0..pieces {
                 let kind = rng.gen_range(0..3);
-                let cx = rng.gen_range(115.0..285.0);
-                let cy = rng.gen_range(115.0..285.0);
-                let w = rng.gen_range(44.0..130.0);
-                let h = rng.gen_range(34.0..110.0);
+                let cx: f64 = rng.gen_range(115.0..285.0);
+                let cy: f64 = rng.gen_range(115.0..285.0);
+                let w: f64 = rng.gen_range(44.0..130.0);
+                let h: f64 = rng.gen_range(34.0..110.0);
 
                 let d = match kind {
                     // Angled quadrilateral / brutalist shard
                     0 => {
-                        let skew = rng.gen_range(-28.0..28.0);
+                        let skew: f64 = rng.gen_range(-28.0..28.0);
                         format!(
                             "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
                             cx - w / 2.0,
