@@ -1,15 +1,46 @@
 use rand::Rng;
 use std::f64::consts::TAU;
 
+use super::dna::ShapeDna;
+use super::geom_util::Pt;
+use super::noise::Noise2D;
 use super::{Complexity, PathElement};
 
-#[derive(Clone, Copy)]
-struct Pt {
-    x: f64,
-    y: f64,
+fn perp_dist(p: Pt, a: Pt, b: Pt) -> f64 {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len2 = dx * dx + dy * dy;
+    if len2 < 1e-9 {
+        return ((p.x - a.x).powi(2) + (p.y - a.y).powi(2)).sqrt();
+    }
+    ((dy * p.x - dx * p.y + b.x * a.y - b.y * a.x).abs()) / len2.sqrt()
 }
 
-/// Converts a closed loop of points into smooth Catmull-Rom -> Cubic Bézier SVG path (`Z`).
+fn rdp_simplify(pts: &[Pt], epsilon: f64) -> Vec<Pt> {
+    if pts.len() <= 3 {
+        return pts.to_vec();
+    }
+    let mut max_d = 0.0;
+    let mut index = 0;
+    let end = pts.len() - 1;
+    for i in 1..end {
+        let d = perp_dist(pts[i], pts[0], pts[end]);
+        if d > max_d {
+            max_d = d;
+            index = i;
+        }
+    }
+    if max_d > epsilon {
+        let mut left = rdp_simplify(&pts[..=index], epsilon);
+        let right = rdp_simplify(&pts[index..], epsilon);
+        left.pop();
+        left.extend(right);
+        left
+    } else {
+        vec![pts[0], pts[end]]
+    }
+}
+
 fn catmull_rom_closed_path(pts: &[Pt], tension: f64) -> String {
     let n = pts.len();
     if n < 3 {
@@ -39,64 +70,53 @@ fn catmull_rom_closed_path(pts: &[Pt], tension: f64) -> String {
     d
 }
 
-/// Generates a single smooth radial harmonic blob.
-fn generate_harmonic_blob<R: Rng>(
-    rng: &mut R,
+/// 2D FBM Simplex/Perlin-warped organic contour.
+fn generate_noise_blob(
+    noise: &Noise2D,
     cx: f64,
     cy: f64,
     base_radius: f64,
     num_points: usize,
-    harmonics: usize,
+    warp_freq: f64,
     roughness: f64,
+    seed_offset: f64,
 ) -> String {
-    let mut freqs = Vec::with_capacity(harmonics);
-    let mut amps = Vec::with_capacity(harmonics);
-    let mut phases = Vec::with_capacity(harmonics);
-
-    for k in 1..=harmonics {
-        freqs.push(k as f64);
-        amps.push(rng.gen_range(0.05..roughness) / (k as f64).powf(0.72));
-        phases.push(rng.gen_range(0.0..TAU));
-    }
-
     let mut pts = Vec::with_capacity(num_points);
     for i in 0..num_points {
         let theta = (i as f64 / num_points as f64) * TAU;
-        let mut r = base_radius;
-        for h in 0..harmonics {
-            r += base_radius * amps[h] * (freqs[h] * theta + phases[h]).sin();
-        }
-        r = r.clamp(base_radius * 0.30, base_radius * 1.48);
+        let nx = theta.cos() * warp_freq * 0.55 + seed_offset;
+        let ny = theta.sin() * warp_freq * 0.55 + seed_offset * 0.7;
+        let n_val = noise.fbm(nx, ny, 3);
+        let r = (base_radius * (1.0 + n_val * roughness * 1.45))
+            .clamp(base_radius * 0.38, base_radius * 1.5);
         pts.push(Pt {
             x: cx + r * theta.cos(),
             y: cy + r * theta.sin(),
         });
     }
-
-    catmull_rom_closed_path(&pts, rng.gen_range(0.85..1.15))
+    catmull_rom_closed_path(&pts, 1.0)
 }
 
-/// Marching Squares metaball iso-contour generator -> chained & smoothed into Cubic Béziers.
 fn generate_metaballs<R: Rng>(
     rng: &mut R,
-    complexity: Complexity,
+    dna: &ShapeDna,
     palette: &[String],
 ) -> Vec<PathElement> {
-    let ball_count = match complexity {
-        Complexity::Simple => rng.gen_range(3..5),
-        Complexity::Balanced => rng.gen_range(4..7),
-        Complexity::Intricate => rng.gen_range(6..10),
+    let ball_count = match dna.complexity {
+        Complexity::Simple => 3,
+        Complexity::Balanced => 5,
+        Complexity::Intricate => 8,
     };
 
     let mut balls: Vec<(f64, f64, f64)> = Vec::with_capacity(ball_count);
     for _ in 0..ball_count {
         let angle = rng.gen_range(0.0..TAU);
-        let dist = rng.gen_range(12.0..78.0);
+        let dist = rng.gen_range(14.0..76.0);
         let r = rng.gen_range(30.0..58.0);
         balls.push((200.0 + dist * angle.cos(), 200.0 + dist * angle.sin(), r));
     }
 
-    let grid_n = 56usize;
+    let grid_n = 54usize;
     let min_c = 28.0;
     let max_c = 372.0;
     let step = (max_c - min_c) / grid_n as f64;
@@ -110,8 +130,7 @@ fn generate_metaballs<R: Rng>(
             for &(bx, by, br) in &balls {
                 let dx = x - bx;
                 let dy = y - by;
-                let d2 = dx * dx + dy * dy + 1.0;
-                sum += (br * br) / d2;
+                sum += (br * br) / (dx * dx + dy * dy + 1.0);
             }
             field[gy][gx] = sum;
         }
@@ -119,7 +138,6 @@ fn generate_metaballs<R: Rng>(
 
     let threshold = 1.0;
     let mut segments: Vec<(Pt, Pt)> = Vec::new();
-
     let interp = |v1: f64, v2: f64| -> f64 {
         let denom = v2 - v1;
         if denom.abs() < 1e-6 {
@@ -150,22 +168,10 @@ fn generate_metaballs<R: Rng>(
                 continue;
             }
 
-            let top = Pt {
-                x: x0 + interp(v0, v1) * step,
-                y: y0,
-            };
-            let right = Pt {
-                x: x1,
-                y: y0 + interp(v1, v2) * step,
-            };
-            let bottom = Pt {
-                x: x0 + interp(v3, v2) * step,
-                y: y1,
-            };
-            let left = Pt {
-                x: x0,
-                y: y0 + interp(v0, v3) * step,
-            };
+            let top = Pt { x: x0 + interp(v0, v1) * step, y: y0 };
+            let right = Pt { x: x1, y: y0 + interp(v1, v2) * step };
+            let bottom = Pt { x: x0 + interp(v3, v2) * step, y: y1 };
+            let left = Pt { x: x0, y: y0 + interp(v0, v3) * step };
 
             match idx {
                 1 | 14 => segments.push((left, top)),
@@ -187,7 +193,6 @@ fn generate_metaballs<R: Rng>(
         }
     }
 
-    // Chain segments into closed loops
     let mut used = vec![false; segments.len()];
     let mut loops: Vec<Vec<Pt>> = Vec::new();
     let dist2 = |a: Pt, b: Pt| (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
@@ -225,11 +230,7 @@ fn generate_metaballs<R: Rng>(
 
             if let Some(j) = best_idx {
                 used[j] = true;
-                let next_pt = if best_rev {
-                    segments[j].0
-                } else {
-                    segments[j].1
-                };
+                let next_pt = if best_rev { segments[j].0 } else { segments[j].1 };
                 if dist2(next_pt, chain[0]) < 2.0 && chain.len() > 4 {
                     break;
                 }
@@ -240,20 +241,20 @@ fn generate_metaballs<R: Rng>(
         }
 
         if chain.len() >= 8 {
-            // Subsample every 3rd point for clean, low-node cubic Bézier curves
-            let stride = (chain.len() / 18).max(2);
-            let sampled: Vec<Pt> = chain.into_iter().step_by(stride).collect();
-            if sampled.len() >= 4 {
-                loops.push(sampled);
+            let simplified = rdp_simplify(&chain, 3.2);
+            if simplified.len() >= 4 {
+                loops.push(simplified);
             }
         }
     }
 
     if loops.is_empty() {
+        let noise = Noise2D::new(rng);
         return vec![PathElement {
-            d: generate_harmonic_blob(rng, 200.0, 200.0, 115.0, 10, 4, 0.35),
+            d: generate_noise_blob(&noise, 200.0, 200.0, 118.0, 12, dna.warp_freq, dna.roughness, 1.7),
             closed: true,
             fill: Some(palette[0].clone()),
+            even_odd: false,
         }];
     }
 
@@ -264,61 +265,57 @@ fn generate_metaballs<R: Rng>(
             d: catmull_rom_closed_path(&pts, 0.95),
             closed: true,
             fill: Some(palette[i % palette.len()].clone()),
+            even_odd: false,
         })
         .collect()
 }
 
-/// Generates organic closed vector shapes across 6 distinct mathematical algorithms.
 pub fn generate_organic<R: Rng>(
     rng: &mut R,
-    complexity: Complexity,
+    dna: &ShapeDna,
     palette: &[String],
-    variant_override: Option<usize>,
 ) -> Vec<PathElement> {
-    let variant = variant_override.unwrap_or_else(|| rng.gen_range(0..6)) % 6;
     let mut elements = Vec::new();
+    let noise = Noise2D::new(rng);
 
-    match variant {
-        // 0: Multi-Harmonic Fluid Blob
+    match dna.archetype % 6 {
+        // 0: 2D FBM Noise-Warped Blob (with optional evenodd negative-space cutout)
         0 => {
-            let (pts, harmonics, rough) = match complexity {
-                Complexity::Simple => (rng.gen_range(6..9), 3, 0.28),
-                Complexity::Balanced => (rng.gen_range(9..14), 5, 0.38),
-                Complexity::Intricate => (rng.gen_range(14..20), 7, 0.46),
+            let pts = match dna.complexity {
+                Complexity::Simple => 8,
+                Complexity::Balanced => 12,
+                Complexity::Intricate => 16,
             };
-            let d = generate_harmonic_blob(rng, 200.0, 200.0, 128.0, pts, harmonics, rough);
-            elements.push(PathElement {
-                d,
-                closed: true,
-                fill: Some(palette[0].clone()),
-            });
+            let outer = generate_noise_blob(&noise, 200.0, 200.0, 128.0, pts, dna.warp_freq, dna.roughness, 2.3);
+            if dna.cutout_mode {
+                let inner = generate_noise_blob(&noise, 200.0, 200.0, 58.0, pts, dna.warp_freq * 1.1, dna.roughness * 0.85, 5.1);
+                elements.push(PathElement {
+                    d: format!("{} {}", outer, inner),
+                    closed: true,
+                    fill: Some(palette[0].clone()),
+                    even_odd: true,
+                });
+            } else {
+                elements.push(PathElement {
+                    d: outer,
+                    closed: true,
+                    fill: Some(palette[0].clone()),
+                    even_odd: false,
+                });
+            }
         }
         // 1: Marching-Squares Metaball Fusion
-        1 => {
-            return generate_metaballs(rng, complexity, palette);
-        }
-        // 2: Symmetrical Organic Petal / Cellular Cluster
+        1 => return generate_metaballs(rng, dna, palette),
+        // 2: Symmetrical Organic Petal Cluster
         2 => {
-            let lobes = match complexity {
-                Complexity::Simple => rng.gen_range(3..5),
-                Complexity::Balanced => rng.gen_range(5..8),
-                Complexity::Intricate => rng.gen_range(8..13),
-            };
+            let lobes = dna.symmetry.clamp(3, 12);
             let base_rot = rng.gen_range(0.0..TAU);
-            let lobe_dist = rng.gen_range(40.0..72.0);
-            let lobe_r = rng.gen_range(50.0..76.0);
+            let lobe_dist = 56.0;
+            let lobe_r = 62.0;
 
             let freqs = [1.0, 2.0, 3.0];
-            let amps = [
-                rng.gen_range(0.08..0.22),
-                rng.gen_range(0.06..0.18),
-                rng.gen_range(0.03..0.10),
-            ];
-            let phases = [
-                rng.gen_range(0.0..TAU),
-                rng.gen_range(0.0..TAU),
-                rng.gen_range(0.0..TAU),
-            ];
+            let amps = [dna.roughness * 0.45, dna.roughness * 0.35, dna.roughness * 0.2];
+            let phases = [rng.gen_range(0.0..TAU), rng.gen_range(0.0..TAU), rng.gen_range(0.0..TAU)];
 
             for i in 0..lobes {
                 let angle = base_rot + (i as f64 / lobes as f64) * TAU;
@@ -341,58 +338,52 @@ pub fn generate_organic<R: Rng>(
                     d: catmull_rom_closed_path(&pts, 1.0),
                     closed: true,
                     fill: Some(palette[(i % 2) % palette.len()].clone()),
+                    even_odd: false,
                 });
             }
 
-            let cap_d = generate_harmonic_blob(rng, 200.0, 200.0, 42.0, 8, 3, 0.18);
             elements.push(PathElement {
-                d: cap_d,
+                d: generate_noise_blob(&noise, 200.0, 200.0, 42.0, 8, 2.0, 0.22, 3.7),
                 closed: true,
                 fill: Some(palette[2 % palette.len()].clone()),
+                even_odd: false,
             });
         }
-        // 3: Twisted Polar Lissajous Amoeba / Crescent
+        // 3: Twisted Polar Lissajous Amoeba
         3 => {
-            let n = match complexity {
+            let n = match dna.complexity {
                 Complexity::Simple => 10,
                 Complexity::Balanced => 14,
                 Complexity::Intricate => 18,
             };
-            let kx = rng.gen_range(1..4) as f64;
-            let ky = rng.gen_range(2..5) as f64;
+            let kx = dna.warp_freq.round().clamp(1.0, 4.0);
+            let ky = (dna.warp_freq + 1.0).round().clamp(2.0, 5.0);
             let phase = rng.gen_range(0.4..2.4);
-            let twist = rng.gen_range(0.25..0.85);
             let mut pts = Vec::with_capacity(n);
 
             for i in 0..n {
                 let t = (i as f64 / n as f64) * TAU;
-                let x = 200.0 + 115.0 * (t + twist * (kx * t).sin()).cos() + 28.0 * (ky * t + phase).cos();
-                let y = 200.0 + 115.0 * (t + twist * (kx * t).cos()).sin() + 28.0 * (kx * t).sin();
-                pts.push(Pt {
-                    x: x.clamp(30.0, 370.0),
-                    y: y.clamp(30.0, 370.0),
-                });
+                let x = 200.0 + 115.0 * (t + dna.twist * (kx * t).sin()).cos() + 28.0 * (ky * t + phase).cos();
+                let y = 200.0 + 115.0 * (t + dna.twist * (kx * t).cos()).sin() + 28.0 * (kx * t).sin();
+                pts.push(Pt { x, y });
             }
             elements.push(PathElement {
                 d: catmull_rom_closed_path(&pts, 1.0),
                 closed: true,
                 fill: Some(palette[0].clone()),
+                even_odd: false,
             });
         }
         // 4: Concentric Topographic Contour Stack
         4 => {
-            let layers = match complexity {
-                Complexity::Simple => 3,
-                Complexity::Balanced => 4,
-                Complexity::Intricate => 6,
-            };
+            let layers = dna.layers.clamp(2, 6);
             let pts_n = 12;
             let p1 = rng.gen_range(0.0..TAU);
             let p2 = rng.gen_range(0.0..TAU);
-            let a1 = rng.gen_range(0.14..0.28);
-            let a2 = rng.gen_range(0.08..0.20);
-            let drift_x = rng.gen_range(-16.0..16.0);
-            let drift_y = rng.gen_range(-16.0..16.0);
+            let a1 = dna.warp_amp * 0.7;
+            let a2 = dna.roughness * 0.45;
+            let drift_x = dna.twist * 22.0;
+            let drift_y = -dna.twist * 18.0;
 
             for layer in 0..layers {
                 let scale = 1.0 - (layer as f64) * (0.76 / layers as f64);
@@ -412,28 +403,26 @@ pub fn generate_organic<R: Rng>(
                     d: catmull_rom_closed_path(&pts, 1.0),
                     closed: true,
                     fill: Some(palette[layer % palette.len()].clone()),
+                    even_odd: false,
                 });
             }
         }
-        // 5: Overlapping Organic Reef / Pebbles
+        // 5: Overlapping Organic Reef
         _ => {
-            let count = match complexity {
-                Complexity::Simple => 3,
-                Complexity::Balanced => 5,
-                Complexity::Intricate => 8,
-            };
+            let count = dna.symmetry.clamp(3, 9);
             let base_rot = rng.gen_range(0.0..TAU);
             for i in 0..count {
                 let a = base_rot + (i as f64 / count as f64) * TAU;
-                let dist = rng.gen_range(32.0..76.0);
-                let r = rng.gen_range(42.0..72.0);
+                let dist = 54.0 + dna.warp_amp * 40.0;
+                let r = 56.0;
                 let cx = 200.0 + dist * a.cos();
                 let cy = 200.0 + dist * a.sin();
-                let d = generate_harmonic_blob(rng, cx, cy, r, 8, 3, 0.28);
+                let d = generate_noise_blob(&noise, cx, cy, r, 8, 2.2, dna.roughness, i as f64 * 1.9);
                 elements.push(PathElement {
                     d,
                     closed: true,
                     fill: Some(palette[i % palette.len()].clone()),
+                    even_odd: false,
                 });
             }
         }

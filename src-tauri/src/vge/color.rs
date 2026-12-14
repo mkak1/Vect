@@ -45,12 +45,14 @@ pub fn hsl_to_hex(h: f64, s: f64, l: f64) -> String {
     format!("#{:02X}{:02X}{:02X}", r, g, b)
 }
 
-/// Generates a cohesive palette of `count` hex colors according to `theory`.
-/// Useful for symmetrical multi-path coloring: elements in the same symmetry orbit
-/// index into the same slot in this palette.
-pub fn generate_palette<R: Rng>(rng: &mut R, theory: ColorTheory, count: usize) -> Vec<String> {
+/// Generates a cohesive palette of `count` hex colors anchored at `base_hue`.
+pub fn generate_palette_with_hue<R: Rng>(
+    rng: &mut R,
+    theory: ColorTheory,
+    base_hue: f64,
+    count: usize,
+) -> Vec<String> {
     let count = count.max(1);
-    let base_hue = rng.gen_range(0.0..360.0);
     let mut colors = Vec::with_capacity(count);
 
     for i in 0..count {

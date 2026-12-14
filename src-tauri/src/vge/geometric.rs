@@ -1,9 +1,10 @@
 use rand::Rng;
 use std::f64::consts::TAU;
 
-use super::{Complexity, PathElement};
+use super::dna::ShapeDna;
+use super::geom_util::{filleted_polygon_path, Pt};
+use super::PathElement;
 
-/// Evaluates Gielis Superformula radius at angle `theta`.
 fn superformula_r(theta: f64, m: f64, n1: f64, n2: f64, n3: f64, a: f64, b: f64) -> f64 {
     let t1 = ((m * theta / 4.0).cos() / a).abs().powf(n2);
     let t2 = ((m * theta / 4.0).sin() / b).abs().powf(n3);
@@ -52,102 +53,96 @@ fn superformula_path(
     d
 }
 
-fn polygon_path(cx: f64, cy: f64, sides: usize, radius: f64, rot: f64) -> String {
-    let mut d = String::new();
-    for i in 0..sides {
-        let a = rot + (i as f64 / sides as f64) * TAU;
-        let x = cx + radius * a.cos();
-        let y = cy + radius * a.sin();
-        if i == 0 {
-            d.push_str(&format!("M {:.2} {:.2}", x, y));
-        } else {
-            d.push_str(&format!(" L {:.2} {:.2}", x, y));
-        }
-    }
-    d.push_str(" Z");
-    d
+fn polygon_pts(cx: f64, cy: f64, sides: usize, radius: f64, rot: f64) -> Vec<Pt> {
+    (0..sides)
+        .map(|i| {
+            let a = rot + (i as f64 / sides as f64) * TAU;
+            Pt {
+                x: cx + radius * a.cos(),
+                y: cy + radius * a.sin(),
+            }
+        })
+        .collect()
 }
 
-fn star_path(cx: f64, cy: f64, points: usize, outer_r: f64, inner_r: f64, rot: f64) -> String {
+fn star_pts(cx: f64, cy: f64, points: usize, outer_r: f64, inner_r: f64, rot: f64) -> Vec<Pt> {
     let total = points * 2;
-    let mut d = String::new();
-    for i in 0..total {
-        let r = if i % 2 == 0 { outer_r } else { inner_r };
-        let a = rot + (i as f64 / total as f64) * TAU;
-        let x = cx + r * a.cos();
-        let y = cy + r * a.sin();
-        if i == 0 {
-            d.push_str(&format!("M {:.2} {:.2}", x, y));
-        } else {
-            d.push_str(&format!(" L {:.2} {:.2}", x, y));
-        }
-    }
-    d.push_str(" Z");
-    d
+    (0..total)
+        .map(|i| {
+            let r = if i % 2 == 0 { outer_r } else { inner_r };
+            let a = rot + (i as f64 / total as f64) * TAU;
+            Pt {
+                x: cx + r * a.cos(),
+                y: cy + r * a.sin(),
+            }
+        })
+        .collect()
 }
 
-/// Generates closed geometric & symmetrical multi-path shapes across 6 algorithms.
 pub fn generate_geometric<R: Rng>(
     rng: &mut R,
-    complexity: Complexity,
+    dna: &ShapeDna,
     palette: &[String],
-    variant_override: Option<usize>,
 ) -> Vec<PathElement> {
-    let variant = variant_override.unwrap_or_else(|| rng.gen_range(0..6)) % 6;
     let mut elements = Vec::new();
+    let base_rot = rng.gen_range(0.0..TAU);
 
-    match variant {
-        // 0: Concentric Superformula Layers
+    match dna.archetype % 6 {
+        // 0: Concentric Superformula (or Compound Even-Odd Cutout Ring)
         0 => {
-            let layers = match complexity {
-                Complexity::Simple => 2,
-                Complexity::Balanced => 3,
-                Complexity::Intricate => 5,
-            };
-            let m = rng.gen_range(3..12) as f64;
-            let n1 = rng.gen_range(0.35..4.5);
-            let n2 = rng.gen_range(0.45..5.0);
-            let n3 = rng.gen_range(0.45..5.0);
-            let base_rot = rng.gen_range(0.0..TAU);
-            let samples = (m as usize * 8).clamp(48, 96);
+            let layers = dna.layers.clamp(2, 5);
+            let samples = (dna.m as usize * 8).clamp(48, 96);
 
-            for layer in 0..layers {
-                let scale = 1.0 - (layer as f64) * (0.72 / layers as f64);
-                let rot_step = if layer % 2 == 1 { TAU / (m * 2.0) } else { 0.0 };
-                let d = superformula_path(
-                    m,
-                    n1,
-                    n2,
-                    n3,
-                    152.0 * scale,
-                    base_rot + rot_step,
+            if dna.cutout_mode && layers >= 2 {
+                let outer = superformula_path(dna.m, dna.n1, dna.n2, dna.n3, 152.0, base_rot, samples);
+                let inner = superformula_path(
+                    dna.m,
+                    dna.n1,
+                    dna.n2,
+                    dna.n3,
+                    74.0,
+                    base_rot + TAU / (dna.m * 2.0),
                     samples,
                 );
                 elements.push(PathElement {
-                    d,
+                    d: format!("{} {}", outer, inner),
                     closed: true,
-                    fill: Some(palette[layer % palette.len()].clone()),
+                    fill: Some(palette[0].clone()),
+                    even_odd: true,
                 });
+            } else {
+                for layer in 0..layers {
+                    let scale = 1.0 - (layer as f64) * (0.72 / layers as f64);
+                    let rot_step = if layer % 2 == 1 { TAU / (dna.m * 2.0) } else { 0.0 };
+                    let d = superformula_path(
+                        dna.m,
+                        dna.n1,
+                        dna.n2,
+                        dna.n3,
+                        152.0 * scale,
+                        base_rot + rot_step + dna.twist * 0.25 * layer as f64,
+                        samples,
+                    );
+                    elements.push(PathElement {
+                        d,
+                        closed: true,
+                        fill: Some(palette[layer % palette.len()].clone()),
+                        even_odd: false,
+                    });
+                }
             }
         }
-        // 1: Radial Symmetrical Faceted Rosette
+        // 1: Radial Symmetrical Filleted Rosette
         1 => {
-            let symmetry = match complexity {
-                Complexity::Simple => rng.gen_range(4..7),
-                Complexity::Balanced => rng.gen_range(6..10),
-                Complexity::Intricate => rng.gen_range(10..16),
-            };
-            let rings = match complexity {
-                Complexity::Simple => 2,
-                Complexity::Balanced => 3,
-                Complexity::Intricate => 4,
-            };
-            let base_rot = rng.gen_range(0.0..TAU);
+            let symmetry = dna.symmetry.clamp(4, 16);
+            let rings = dna.layers.clamp(2, 4);
 
+            let outer_pts = polygon_pts(200.0, 200.0, symmetry, 152.0, base_rot);
             elements.push(PathElement {
-                d: polygon_path(200.0, 200.0, symmetry, 152.0, base_rot),
+                d: filleted_polygon_path(&outer_pts, dna.fillet),
                 closed: true,
                 fill: Some(palette[0].clone()),
+                even_odd: false,
             });
 
             for ring in 0..rings {
@@ -162,59 +157,45 @@ pub fn generate_geometric<R: Rng>(
 
                 for i in 0..symmetry {
                     let a = ring_rot + (i as f64 / symmetry as f64) * TAU;
-                    let p0 = (200.0 + r_inner * a.cos(), 200.0 + r_inner * a.sin());
-                    let p1 = (
-                        200.0 + r_mid * (a - spread).cos(),
-                        200.0 + r_mid * (a - spread).sin(),
-                    );
-                    let p2 = (200.0 + r_outer * a.cos(), 200.0 + r_outer * a.sin());
-                    let p3 = (
-                        200.0 + r_mid * (a + spread).cos(),
-                        200.0 + r_mid * (a + spread).sin(),
-                    );
-                    let d = format!(
-                        "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                        p0.0, p0.1, p1.0, p1.1, p2.0, p2.1, p3.0, p3.1
-                    );
+                    let pts = vec![
+                        Pt { x: 200.0 + r_inner * a.cos(), y: 200.0 + r_inner * a.sin() },
+                        Pt { x: 200.0 + r_mid * (a - spread).cos(), y: 200.0 + r_mid * (a - spread).sin() },
+                        Pt { x: 200.0 + r_outer * a.cos(), y: 200.0 + r_outer * a.sin() },
+                        Pt { x: 200.0 + r_mid * (a + spread).cos(), y: 200.0 + r_mid * (a + spread).sin() },
+                    ];
                     let fill = if symmetry % 2 == 0 && i % 2 == 1 {
                         color_b.clone()
                     } else {
                         color_a.clone()
                     };
                     elements.push(PathElement {
-                        d,
+                        d: filleted_polygon_path(&pts, dna.fillet * 0.75),
                         closed: true,
                         fill: Some(fill),
+                        even_odd: false,
                     });
                 }
             }
 
+            let cap_pts = star_pts(200.0, 200.0, symmetry, 34.0, 18.0, base_rot);
             elements.push(PathElement {
-                d: star_path(200.0, 200.0, symmetry, 34.0, 18.0, base_rot),
+                d: filleted_polygon_path(&cap_pts, dna.fillet),
                 closed: true,
                 fill: Some(palette[palette.len() - 1].clone()),
+                even_odd: false,
             });
         }
         // 2: Spirograph / Hypotrochoid Closed Envelope
         2 => {
-            let petals = match complexity {
-                Complexity::Simple => rng.gen_range(5..8),
-                Complexity::Balanced => rng.gen_range(7..12),
-                Complexity::Intricate => rng.gen_range(10..17),
-            };
-            let layers = match complexity {
-                Complexity::Simple => 2,
-                Complexity::Balanced => 3,
-                Complexity::Intricate => 4,
-            };
+            let petals = dna.symmetry.clamp(5, 16);
+            let layers = dna.layers.clamp(2, 4);
             let samples = 96;
-            let base_rot = rng.gen_range(0.0..TAU);
 
             for layer in 0..layers {
                 let scale = 1.0 - layer as f64 * (0.68 / layers as f64);
                 let r_big = 100.0 * scale;
                 let r_small = r_big / petals as f64;
-                let d_offset = r_small * rng.gen_range(1.4..3.2);
+                let d_offset = r_small * (1.4 + dna.warp_amp * 4.5);
                 let max_extent = (r_big - r_small + d_offset).max(1.0);
                 let norm = (150.0 * scale) / max_extent;
 
@@ -238,67 +219,73 @@ pub fn generate_geometric<R: Rng>(
                     d,
                     closed: true,
                     fill: Some(palette[layer % palette.len()].clone()),
+                    even_odd: false,
                 });
             }
         }
-        // 3: Sacred Star-Polygon & Orbiting Satellites (Girih-inspired)
+        // 3: Sacred Filleted Star-Polygon & Orbiting Satellites (with optional cutout core)
         3 => {
-            let n = match complexity {
-                Complexity::Simple => 6,
-                Complexity::Balanced => rng.gen_range(6..10),
-                Complexity::Intricate => rng.gen_range(8..14),
-            };
-            let base_rot = rng.gen_range(0.0..TAU);
+            let n = dna.symmetry.clamp(5, 14);
             let half_step = TAU / (n as f64 * 2.0);
-
-            // Outer ring of rotated squares/diamonds
             let orbit_r = 108.0;
-            let sat_r = match complexity {
-                Complexity::Simple => 36.0,
-                Complexity::Balanced => 32.0,
-                Complexity::Intricate => 28.0,
-            };
+            let sat_r = (36.0 - n as f64 * 0.8).max(20.0);
+
             for i in 0..n {
                 let a = base_rot + (i as f64 / n as f64) * TAU;
                 let cx = 200.0 + orbit_r * a.cos();
                 let cy = 200.0 + orbit_r * a.sin();
+                let sat_pts = polygon_pts(cx, cy, 4, sat_r, a + dna.twist);
                 elements.push(PathElement {
-                    d: polygon_path(cx, cy, 4, sat_r, a),
+                    d: filleted_polygon_path(&sat_pts, dna.fillet),
                     closed: true,
                     fill: Some(palette[i % 2].clone()),
+                    even_odd: false,
                 });
             }
 
-            // Mid interlocking stars
-            elements.push(PathElement {
-                d: star_path(200.0, 200.0, n, 118.0, 62.0, base_rot),
-                closed: true,
-                fill: Some(palette[2 % palette.len()].clone()),
-            });
-            elements.push(PathElement {
-                d: star_path(200.0, 200.0, n, 88.0, 44.0, base_rot + half_step),
-                closed: true,
-                fill: Some(palette[3 % palette.len()].clone()),
-            });
-            elements.push(PathElement {
-                d: polygon_path(200.0, 200.0, n, 40.0, base_rot),
-                closed: true,
-                fill: Some(palette[4 % palette.len()].clone()),
-            });
+            let outer_star = filleted_polygon_path(
+                &star_pts(200.0, 200.0, n, 118.0, 62.0, base_rot),
+                dna.fillet * 0.7,
+            );
+            if dna.cutout_mode {
+                let inner_hole = filleted_polygon_path(
+                    &polygon_pts(200.0, 200.0, n, 44.0, base_rot + half_step),
+                    dna.fillet,
+                );
+                elements.push(PathElement {
+                    d: format!("{} {}", outer_star, inner_hole),
+                    closed: true,
+                    fill: Some(palette[2 % palette.len()].clone()),
+                    even_odd: true,
+                });
+            } else {
+                elements.push(PathElement {
+                    d: outer_star,
+                    closed: true,
+                    fill: Some(palette[2 % palette.len()].clone()),
+                    even_odd: false,
+                });
+                elements.push(PathElement {
+                    d: filleted_polygon_path(
+                        &star_pts(200.0, 200.0, n, 88.0, 44.0, base_rot + half_step),
+                        dna.fillet * 0.7,
+                    ),
+                    closed: true,
+                    fill: Some(palette[3 % palette.len()].clone()),
+                    even_odd: false,
+                });
+                elements.push(PathElement {
+                    d: filleted_polygon_path(&polygon_pts(200.0, 200.0, n, 40.0, base_rot), dna.fillet),
+                    closed: true,
+                    fill: Some(palette[4 % palette.len()].clone()),
+                    even_odd: false,
+                });
+            }
         }
         // 4: Kaleidoscopic Low-Poly Crystal Mosaic
         4 => {
-            let sectors = match complexity {
-                Complexity::Simple => 6,
-                Complexity::Balanced => rng.gen_range(8..12),
-                Complexity::Intricate => rng.gen_range(12..18),
-            };
-            let rings = match complexity {
-                Complexity::Simple => 2,
-                Complexity::Balanced => 3,
-                Complexity::Intricate => 4,
-            };
-            let base_rot = rng.gen_range(0.0..TAU);
+            let sectors = dna.symmetry.clamp(5, 18);
+            let rings = dna.layers.clamp(2, 4);
             let step_a = TAU / sectors as f64;
 
             for ring in 0..rings {
@@ -317,7 +304,6 @@ pub fn generate_geometric<R: Rng>(
                     let p_in1 = (200.0 + r_in * a1.cos(), 200.0 + r_in * a1.sin());
                     let p_out_m = (200.0 + r_out * am.cos(), 200.0 + r_out * am.sin());
 
-                    // Inner-facing triangle
                     elements.push(PathElement {
                         d: format!(
                             "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
@@ -325,15 +311,12 @@ pub fn generate_geometric<R: Rng>(
                         ),
                         closed: true,
                         fill: Some(if s % 2 == 0 { c_even.clone() } else { c_odd.clone() }),
+                        even_odd: false,
                     });
 
-                    // Outer-facing bridging triangle
                     if ring + 1 < rings {
                         let a_next_m = a1 + step_a * 0.5;
-                        let p_out_next = (
-                            200.0 + r_out * a_next_m.cos(),
-                            200.0 + r_out * a_next_m.sin(),
-                        );
+                        let p_out_next = (200.0 + r_out * a_next_m.cos(), 200.0 + r_out * a_next_m.sin());
                         elements.push(PathElement {
                             d: format!(
                                 "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
@@ -341,37 +324,26 @@ pub fn generate_geometric<R: Rng>(
                             ),
                             closed: true,
                             fill: Some(if s % 2 == 0 { c_odd.clone() } else { c_even.clone() }),
+                            even_odd: false,
                         });
                     }
                 }
             }
             elements.push(PathElement {
-                d: polygon_path(200.0, 200.0, sectors, 22.0, base_rot),
+                d: filleted_polygon_path(&polygon_pts(200.0, 200.0, sectors, 22.0, base_rot), dna.fillet),
                 closed: true,
                 fill: Some(palette[palette.len() - 1].clone()),
+                even_odd: false,
             });
         }
-        // 5: Scalloped Guilloché Wave-Polygons
+        // 5: Scalloped Guilloché Wave-Polygons (with optional negative-space ring)
         _ => {
-            let lobes = match complexity {
-                Complexity::Simple => rng.gen_range(5..8),
-                Complexity::Balanced => rng.gen_range(8..13),
-                Complexity::Intricate => rng.gen_range(12..20),
-            };
-            let layers = match complexity {
-                Complexity::Simple => 2,
-                Complexity::Balanced => 3,
-                Complexity::Intricate => 5,
-            };
-            let base_rot = rng.gen_range(0.0..TAU);
+            let lobes = dna.symmetry.clamp(5, 18);
+            let layers = dna.layers.clamp(2, 5);
             let samples = lobes * 8;
 
-            for layer in 0..layers {
-                let scale = 1.0 - layer as f64 * (0.72 / layers as f64);
-                let base_r = 136.0 * scale;
-                let amp = base_r * rng.gen_range(0.10..0.22);
-                let phase = if layer % 2 == 1 { std::f64::consts::PI } else { 0.0 };
-
+            let make_wave = |base_r: f64, phase: f64| -> String {
+                let amp = base_r * (0.08 + dna.warp_amp * 0.35);
                 let mut d = String::new();
                 for i in 0..samples {
                     let theta = (i as f64 / samples as f64) * TAU;
@@ -386,11 +358,29 @@ pub fn generate_geometric<R: Rng>(
                     }
                 }
                 d.push_str(" Z");
+                d
+            };
+
+            if dna.cutout_mode {
+                let outer = make_wave(140.0, 0.0);
+                let inner = make_wave(68.0, std::f64::consts::PI);
                 elements.push(PathElement {
-                    d,
+                    d: format!("{} {}", outer, inner),
                     closed: true,
-                    fill: Some(palette[layer % palette.len()].clone()),
+                    fill: Some(palette[0].clone()),
+                    even_odd: true,
                 });
+            } else {
+                for layer in 0..layers {
+                    let scale = 1.0 - layer as f64 * (0.72 / layers as f64);
+                    let phase = if layer % 2 == 1 { std::f64::consts::PI } else { 0.0 };
+                    elements.push(PathElement {
+                        d: make_wave(136.0 * scale, phase),
+                        closed: true,
+                        fill: Some(palette[layer % palette.len()].clone()),
+                        even_odd: false,
+                    });
+                }
             }
         }
     }

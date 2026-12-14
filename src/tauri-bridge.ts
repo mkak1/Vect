@@ -6,6 +6,7 @@ import type {
   GeneratedShape,
   PrefsPayload,
   SavedShape,
+  ShapeDna,
 } from './types';
 
 const isTauri = (): boolean =>
@@ -14,6 +15,13 @@ const isTauri = (): boolean =>
 export async function generateBatch(params: GenerateParams): Promise<GeneratedShape[]> {
   if (isTauri()) {
     return invoke<GeneratedShape[]>('cmd_generate_batch', { params });
+  }
+  throw new Error('Vect Rust backend not detected. Run via `npm run tauri dev`.');
+}
+
+export async function mutateShape(dna: ShapeDna): Promise<GeneratedShape[]> {
+  if (isTauri()) {
+    return invoke<GeneratedShape[]>('cmd_mutate_shape', { dna });
   }
   throw new Error('Vect Rust backend not detected. Run via `npm run tauri dev`.');
 }

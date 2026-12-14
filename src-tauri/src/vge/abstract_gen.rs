@@ -1,66 +1,70 @@
 use rand::Rng;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use super::dna::ShapeDna;
+use super::geom_util::{tapered_ribbon_path, Pt};
+use super::noise::Noise2D;
 use super::{Complexity, PathElement};
 
-/// Generates abstract vector compositions across 6 distinct open & closed algorithms.
 pub fn generate_abstract<R: Rng>(
     rng: &mut R,
-    complexity: Complexity,
+    dna: &ShapeDna,
     palette: &[String],
-    variant_override: Option<usize>,
 ) -> Vec<PathElement> {
-    let variant = variant_override.unwrap_or_else(|| rng.gen_range(0..6)) % 6;
     let mut elements = Vec::new();
+    let noise = Noise2D::new(rng);
 
-    match variant {
-        // 0: Open-path Flow-Field Cubic Bézier Ribbons
+    match dna.archetype % 6 {
+        // 0: Curl-Noise Streamlines & Tapered Calligraphic Ribbons
         0 => {
-            let strands = match complexity {
-                Complexity::Simple => rng.gen_range(3..5),
-                Complexity::Balanced => rng.gen_range(5..9),
-                Complexity::Intricate => rng.gen_range(9..15),
+            let strands = match dna.complexity {
+                Complexity::Simple => 4,
+                Complexity::Balanced => 6,
+                Complexity::Intricate => 10,
             };
-
-            let x0: f64 = rng.gen_range(40.0..100.0);
-            let y0: f64 = rng.gen_range(70.0..330.0);
-            let x3: f64 = rng.gen_range(300.0..360.0);
-            let y3: f64 = rng.gen_range(70.0..330.0);
-
-            let c1x: f64 = rng.gen_range(90.0..220.0);
-            let c1y: f64 = rng.gen_range(30.0..370.0);
-            let c2x: f64 = rng.gen_range(180.0..310.0);
-            let c2y: f64 = rng.gen_range(30.0..370.0);
-
-            let dx_step: f64 = rng.gen_range(-10.0..10.0);
-            let dy_step: f64 = rng.gen_range(10.0..20.0);
-            let half = (strands as f64 - 1.0) / 2.0;
+            let steps = 22;
+            let step_len = 11.0;
 
             for i in 0..strands {
-                let offset = i as f64 - half;
-                let ox = offset * dx_step;
-                let oy = offset * dy_step;
-                let d = format!(
-                    "M {:.2} {:.2} C {:.2} {:.2}, {:.2} {:.2}, {:.2} {:.2}",
-                    (x0 + ox).clamp(24.0, 376.0),
-                    (y0 + oy).clamp(24.0, 376.0),
-                    (c1x + ox * 0.8).clamp(20.0, 380.0),
-                    (c1y + oy * 1.1).clamp(20.0, 380.0),
-                    (c2x - ox * 0.8).clamp(20.0, 380.0),
-                    (c2y - oy * 1.1).clamp(20.0, 380.0),
-                    (x3 + ox).clamp(24.0, 376.0),
-                    (y3 + oy).clamp(24.0, 376.0),
-                );
-                elements.push(PathElement {
-                    d,
-                    closed: false,
-                    fill: None,
-                });
+                let mut x = rng.gen_range(95.0..305.0);
+                let mut y = rng.gen_range(95.0..305.0);
+                let mut pts = Vec::with_capacity(steps);
+
+                for _ in 0..steps {
+                    pts.push(Pt { x, y });
+                    let (vx, vy) = noise.curl(x * 0.008 * dna.warp_freq, y * 0.008 * dna.warp_freq);
+                    let mag = (vx * vx + vy * vy).sqrt().max(1e-6);
+                    x += (vx / mag) * step_len;
+                    y += (vy / mag) * step_len;
+                }
+
+                if dna.cutout_mode {
+                    // Closed tapered calligraphic ribbon
+                    let half_w = 5.0 + dna.warp_amp * 14.0;
+                    elements.push(PathElement {
+                        d: tapered_ribbon_path(&pts, half_w),
+                        closed: true,
+                        fill: Some(palette[i % palette.len()].clone()),
+                        even_odd: false,
+                    });
+                } else {
+                    // Smooth open curl streamline
+                    let mut d = format!("M {:.2} {:.2}", pts[0].x, pts[0].y);
+                    for p in &pts[1..] {
+                        d.push_str(&format!(" L {:.2} {:.2}", p.x, p.y));
+                    }
+                    elements.push(PathElement {
+                        d,
+                        closed: false,
+                        fill: None,
+                        even_odd: false,
+                    });
+                }
             }
         }
         // 1: Truchet-style Modular Quarter-Arcs (open paths)
         1 => {
-            let grid = match complexity {
+            let grid = match dna.complexity {
                 Complexity::Simple => 2,
                 Complexity::Balanced => 3,
                 Complexity::Intricate => 4,
@@ -77,64 +81,24 @@ pub fn generate_abstract<R: Rng>(
 
                     let (d1, d2) = if flip {
                         (
-                            format!(
-                                "M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2}",
-                                x + r,
-                                y,
-                                r,
-                                r,
-                                x,
-                                y + r
-                            ),
-                            format!(
-                                "M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2}",
-                                x + r,
-                                y + cell,
-                                r,
-                                r,
-                                x + cell,
-                                y + r
-                            ),
+                            format!("M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2}", x + r, y, r, r, x, y + r),
+                            format!("M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2}", x + r, y + cell, r, r, x + cell, y + r),
                         )
                     } else {
                         (
-                            format!(
-                                "M {:.2} {:.2} A {:.2} {:.2} 0 0 0 {:.2} {:.2}",
-                                x + r,
-                                y,
-                                r,
-                                r,
-                                x + cell,
-                                y + r
-                            ),
-                            format!(
-                                "M {:.2} {:.2} A {:.2} {:.2} 0 0 0 {:.2} {:.2}",
-                                x,
-                                y + r,
-                                r,
-                                r,
-                                x + r,
-                                y + cell
-                            ),
+                            format!("M {:.2} {:.2} A {:.2} {:.2} 0 0 0 {:.2} {:.2}", x + r, y, r, r, x + cell, y + r),
+                            format!("M {:.2} {:.2} A {:.2} {:.2} 0 0 0 {:.2} {:.2}", x, y + r, r, r, x + r, y + cell),
                         )
                     };
 
-                    elements.push(PathElement {
-                        d: d1,
-                        closed: false,
-                        fill: None,
-                    });
-                    elements.push(PathElement {
-                        d: d2,
-                        closed: false,
-                        fill: None,
-                    });
+                    elements.push(PathElement { d: d1, closed: false, fill: None, even_odd: false });
+                    elements.push(PathElement { d: d2, closed: false, fill: None, even_odd: false });
                 }
             }
         }
-        // 2: Constructive Brutalist Cluster (closed wedges, capsules & shards)
+        // 2: Constructive Brutalist Cluster (closed)
         2 => {
-            let pieces = match complexity {
+            let pieces = match dna.complexity {
                 Complexity::Simple => 3,
                 Complexity::Balanced => 5,
                 Complexity::Intricate => 8,
@@ -149,17 +113,13 @@ pub fn generate_abstract<R: Rng>(
 
                 let d = match kind {
                     0 => {
-                        let skew: f64 = rng.gen_range(-28.0..28.0);
+                        let skew: f64 = dna.twist * 32.0;
                         format!(
                             "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                            cx - w / 2.0,
-                            cy - h / 2.0,
-                            cx + w / 2.0 + skew,
-                            cy - h / 2.0,
-                            cx + w / 2.0,
-                            cy + h / 2.0,
-                            cx - w / 2.0 - skew,
-                            cy + h / 2.0
+                            cx - w / 2.0, cy - h / 2.0,
+                            cx + w / 2.0 + skew, cy - h / 2.0,
+                            cx + w / 2.0, cy + h / 2.0,
+                            cx - w / 2.0 - skew, cy + h / 2.0
                         )
                     }
                     1 => {
@@ -179,20 +139,8 @@ pub fn generate_abstract<R: Rng>(
                         let hw = (w / 2.0).max(r + 4.0);
                         format!(
                             "M {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z",
-                            cx - hw + r,
-                            cy - r,
-                            cx + hw - r,
-                            cy - r,
-                            r,
-                            r,
-                            cx + hw - r,
-                            cy + r,
-                            cx - hw + r,
-                            cy + r,
-                            r,
-                            r,
-                            cx - hw + r,
-                            cy - r
+                            cx - hw + r, cy - r, cx + hw - r, cy - r, r, r,
+                            cx + hw - r, cy + r, cx - hw + r, cy + r, r, r, cx - hw + r, cy - r
                         )
                     }
                 };
@@ -201,20 +149,17 @@ pub fn generate_abstract<R: Rng>(
                     d,
                     closed: true,
                     fill: Some(palette[i % palette.len()].clone()),
+                    even_odd: false,
                 });
             }
         }
-        // 3: Kinetic Op-Art Eccentric Rings & Wave Interference (open + closed)
+        // 3: Kinetic Op-Art Eccentric Rings (open)
         3 => {
-            let rings = match complexity {
-                Complexity::Simple => 5,
-                Complexity::Balanced => 8,
-                Complexity::Intricate => 12,
-            };
+            let rings = (dna.layers * 2 + 2).clamp(4, 14);
             let drift_angle = rng.gen_range(0.0..TAU);
-            let drift_dist = rng.gen_range(28.0..56.0);
+            let drift_dist = 24.0 + dna.warp_amp * 80.0;
             let start_angle = rng.gen_range(0.0..TAU);
-            let arc_span = rng.gen_range(3.2..5.4);
+            let arc_span = (3.4 + dna.twist.abs() * 2.2).clamp(2.5, 5.6);
 
             for i in 0..rings {
                 let t = i as f64 / (rings - 1).max(1) as f64;
@@ -230,18 +175,16 @@ pub fn generate_abstract<R: Rng>(
                 let y1 = cy + r * a1.sin();
 
                 elements.push(PathElement {
-                    d: format!(
-                        "M {:.2} {:.2} A {:.2} {:.2} 0 {} 1 {:.2} {:.2}",
-                        x0, y0, r, r, large_arc, x1, y1
-                    ),
+                    d: format!("M {:.2} {:.2} A {:.2} {:.2} 0 {} 1 {:.2} {:.2}", x0, y0, r, r, large_arc, x1, y1),
                     closed: false,
                     fill: None,
+                    even_odd: false,
                 });
             }
         }
-        // 4: Bauhaus / Suprematist Geometric Balance (closed)
+        // 4: Bauhaus / Suprematist Composition (closed)
         4 => {
-            let count = match complexity {
+            let count = match dna.complexity {
                 Complexity::Simple => 4,
                 Complexity::Balanced => 6,
                 Complexity::Intricate => 9,
@@ -255,24 +198,13 @@ pub fn generate_abstract<R: Rng>(
                 let kind = rng.gen_range(0..3);
 
                 let d = match kind {
-                    // Circle (2 half-arcs)
                     0 => {
                         let r = size * 0.45;
                         format!(
                             "M {:.2} {:.2} A {:.2} {:.2} 0 1 0 {:.2} {:.2} A {:.2} {:.2} 0 1 0 {:.2} {:.2} Z",
-                            gx - r,
-                            gy,
-                            r,
-                            r,
-                            gx + r,
-                            gy,
-                            r,
-                            r,
-                            gx - r,
-                            gy
+                            gx - r, gy, r, r, gx + r, gy, r, r, gx - r, gy
                         )
                     }
-                    // Half-circle / arch
                     1 => {
                         let r = size * 0.6;
                         let rot = rng.gen_range(0..4) as f64 * FRAC_PI_2;
@@ -280,24 +212,15 @@ pub fn generate_abstract<R: Rng>(
                         let y0 = gy + r * rot.sin();
                         let x1 = gx - r * rot.cos();
                         let y1 = gy - r * rot.sin();
-                        format!(
-                            "M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z",
-                            x0, y0, r, r, x1, y1
-                        )
+                        format!("M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z", x0, y0, r, r, x1, y1)
                     }
-                    // Right triangle
                     _ => {
                         let s = size * 0.65;
                         let flip_x = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
                         let flip_y = if rng.gen_bool(0.5) { 1.0 } else { -1.0 };
                         format!(
                             "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                            gx,
-                            gy,
-                            gx + s * flip_x,
-                            gy,
-                            gx,
-                            gy + s * flip_y
+                            gx, gy, gx + s * flip_x, gy, gx, gy + s * flip_y
                         )
                     }
                 };
@@ -306,12 +229,13 @@ pub fn generate_abstract<R: Rng>(
                     d,
                     closed: true,
                     fill: Some(palette[i % palette.len()].clone()),
+                    even_odd: false,
                 });
             }
         }
-        // 5: Recursive Mondrian / BSP Architectural Subdivision (closed)
+        // 5: Recursive Mondrian / BSP Subdivision (closed)
         _ => {
-            let splits = match complexity {
+            let splits = match dna.complexity {
                 Complexity::Simple => 3,
                 Complexity::Balanced => 6,
                 Complexity::Intricate => 10,
@@ -348,32 +272,25 @@ pub fn generate_abstract<R: Rng>(
             }
 
             for (i, (x, y, w, h)) in rects.into_iter().enumerate() {
-                // Occasionally split a cell diagonally for dynamic tension
-                if rng.gen_bool(0.28) {
+                if dna.cutout_mode && rng.gen_bool(0.35) {
                     elements.push(PathElement {
-                        d: format!(
-                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                            x, y, x + w, y, x, y + h
-                        ),
+                        d: format!("M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z", x, y, x + w, y, x, y + h),
                         closed: true,
                         fill: Some(palette[i % palette.len()].clone()),
+                        even_odd: false,
                     });
                     elements.push(PathElement {
-                        d: format!(
-                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                            x + w, y, x + w, y + h, x, y + h
-                        ),
+                        d: format!("M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z", x + w, y, x + w, y + h, x, y + h),
                         closed: true,
                         fill: Some(palette[(i + 1) % palette.len()].clone()),
+                        even_odd: false,
                     });
                 } else {
                     elements.push(PathElement {
-                        d: format!(
-                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                            x, y, x + w, y, x + w, y + h, x, y + h
-                        ),
+                        d: format!("M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z", x, y, x + w, y, x + w, y + h, x, y + h),
                         closed: true,
                         fill: Some(palette[i % palette.len()].clone()),
+                        even_odd: false,
                     });
                 }
             }

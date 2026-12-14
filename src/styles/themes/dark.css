@@ -1,5 +1,6 @@
 /* Built-in Dark Theme — Override any variable in data/themes/custom.css */
-:root {
+:root,
+:root[data-theme='dark'] {
   --bg-app: #111215;
   --bg-panel: #191b20;
   --bg-surface: #22252c;

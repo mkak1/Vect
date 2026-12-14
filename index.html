@@ -5,7 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Vect — Vector Shape Generator</title>
     <link rel="stylesheet" href="/src/styles/main.css" />
-    <link rel="stylesheet" href="/src/styles/themes/dark.css" id="theme-stylesheet" />
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -40,6 +39,16 @@
               <option value="simple">Simple</option>
               <option value="balanced" selected>Balanced</option>
               <option value="intricate">Intricate</option>
+            </select>
+          </label>
+
+          <label class="control-label" title="Algorithm Mixing">
+            <span>Mix</span>
+            <select id="mix-mode-select" aria-label="Algorithm Mixing">
+              <option value="auto" selected>Auto</option>
+              <option value="pure">Pure</option>
+              <option value="modifier">Modifier</option>
+              <option value="hybrid">Hybrid</option>
             </select>
           </label>
 
@@ -99,7 +108,7 @@
         <main class="canvas-area" id="canvas-area">
           <div id="shape-grid" class="shape-grid" aria-live="polite"></div>
           <div class="canvas-hint" id="canvas-hint">
-            Left-click to maximize &middot; Right-click to copy vector &middot; <kbd>Ctrl+S</kbd> to save
+            Left-click to maximize &middot; Right-click to copy vector &middot; <kbd>M</kbd> to mutate &middot; <kbd>Ctrl+S</kbd> to save
           </div>
         </main>
 
@@ -220,6 +229,7 @@
                 <table class="shortcuts-table">
                   <tbody>
                     <tr><td>Generate 4 shapes</td><td><kbd>Space</kbd> / <kbd>Ctrl+G</kbd></td></tr>
+                    <tr><td>Mutate hovered/maximized shape</td><td><kbd>M</kbd></td></tr>
                     <tr><td>Organic / Geometric / Abstract</td><td><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></td></tr>
                     <tr><td>Previous / Next batch</td><td><kbd>Alt+Left</kbd> / <kbd>Alt+Right</kbd></td></tr>
                     <tr><td>Maximize / Minimize shape</td><td><kbd>Left-Click</kbd> / <kbd>Esc</kbd></td></tr>

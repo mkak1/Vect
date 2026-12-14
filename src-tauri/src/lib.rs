@@ -8,7 +8,7 @@ use config::{load_config, resolve_paths, save_config, AppConfig};
 use serde::Serialize;
 use std::fs;
 use tauri::AppHandle;
-use vge::{generate_batch, GenerateParams, GeneratedShape};
+use vge::{generate_batch, mutate_shape, GenerateParams, GeneratedShape, ShapeDna};
 
 #[derive(Serialize)]
 struct PrefsPayload {
@@ -21,6 +21,11 @@ struct PrefsPayload {
 #[tauri::command]
 fn cmd_generate_batch(params: GenerateParams) -> Vec<GeneratedShape> {
     generate_batch(&params)
+}
+
+#[tauri::command]
+fn cmd_mutate_shape(dna: ShapeDna) -> Vec<GeneratedShape> {
+    mutate_shape(&dna)
 }
 
 #[tauri::command]
@@ -134,6 +139,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             cmd_generate_batch,
+            cmd_mutate_shape,
             cmd_copy_svg,
             cmd_get_preferences,
             cmd_save_preferences,

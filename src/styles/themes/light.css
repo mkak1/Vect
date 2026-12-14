@@ -1,5 +1,5 @@
 /* Built-in Light Theme — Override any variable in data/themes/custom.css */
-:root {
+:root[data-theme='light'] {
   --bg-app: #f0f2f5;
   --bg-panel: #ffffff;
   --bg-surface: #f7f8fa;

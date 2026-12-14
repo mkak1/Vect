@@ -1,3 +1,5 @@
+import './styles/themes/dark.css';
+import './styles/themes/light.css';
 import * as api from './tauri-bridge';
 import type {
   AppConfig,
@@ -5,13 +7,16 @@ import type {
   ColorTheory,
   Complexity,
   GeneratedShape,
+  MixMode,
   SavedShape,
+  ShapeDna,
   ShapeMode,
 } from './types';
 
 interface AppState {
   mode: ShapeMode;
   complexity: Complexity;
+  mixMode: MixMode;
   colorTheory: ColorTheory;
   strokeWidth: number;
   history: GeneratedShape[][];
@@ -29,6 +34,7 @@ interface AppState {
 const state: AppState = {
   mode: 'organic',
   complexity: 'balanced',
+  mixMode: 'auto',
   colorTheory: 'analogous',
   strokeWidth: 2,
   history: [],
@@ -46,6 +52,7 @@ const state: AppState = {
 // DOM Elements
 const shapeGrid = document.getElementById('shape-grid') as HTMLElement;
 const complexitySelect = document.getElementById('complexity-select') as HTMLSelectElement;
+const mixModeSelect = document.getElementById('mix-mode-select') as HTMLSelectElement;
 const colorTheorySelect = document.getElementById('color-theory-select') as HTMLSelectElement;
 const strokeInput = document.getElementById('stroke-input') as HTMLInputElement;
 const btnGenerate = document.getElementById('btn-generate') as HTMLButtonElement;
@@ -88,10 +95,8 @@ function showToast(msg: string, isError = false): void {
 }
 
 function applyTheme(theme: string, customCss: string | null): void {
-  const link = document.getElementById('theme-stylesheet') as HTMLLinkElement;
   const safeTheme = theme === 'light' ? 'light' : 'dark';
   document.documentElement.setAttribute('data-theme', safeTheme);
-  link.href = `/src/styles/themes/${safeTheme}.css`;
 
   let customStyle = document.getElementById('custom-user-theme') as HTMLStyleElement | null;
   if (customCss && customCss.trim().length > 0) {
@@ -118,11 +123,22 @@ function updateHistoryButtons(): void {
   btnForward.disabled = state.historyIndex >= state.history.length - 1;
 }
 
+function extractDnaFromSvg(svg: string): ShapeDna | null {
+  const match = svg.match(/<metadata id="vect-dna">([\s\S]*?)<\/metadata>/);
+  if (!match) return null;
+  try {
+    return JSON.parse(match[1]) as ShapeDna;
+  } catch {
+    return null;
+  }
+}
+
 function renderCanvas(): void {
   shapeGrid.innerHTML = '';
 
   if (state.previewSavedShape) {
     shapeGrid.classList.add('maximized');
+    const savedDna = extractDnaFromSvg(state.previewSavedShape.svg);
     const card = createShapeCard(
       state.previewSavedShape.svg,
       `${state.previewSavedShape.box_name} / ${state.previewSavedShape.name}`,
@@ -131,7 +147,9 @@ function renderCanvas(): void {
         state.previewSavedShape = null;
         renderCanvas();
       },
-      () => handleCopySvg(state.previewSavedShape!.svg)
+      () => handleCopySvg(state.previewSavedShape!.svg),
+      undefined,
+      savedDna ? () => mutateFromDna(savedDna) : undefined
     );
     shapeGrid.appendChild(card);
     return;
@@ -145,14 +163,15 @@ function renderCanvas(): void {
     const shape = batch[state.maximizedIndex];
     const card = createShapeCard(
       shape.svg,
-      `${shape.mode} · click to minimize`,
+      `${shape.mode} · ${shape.dna.mix_mode} · click to minimize`,
       true,
       () => {
         state.maximizedIndex = null;
         renderCanvas();
       },
       () => handleCopySvg(shape.svg),
-      () => openSaveModal(shape.svg)
+      () => openSaveModal(shape.svg),
+      () => mutateFromDna(shape.dna)
     );
     shapeGrid.appendChild(card);
     return;
@@ -161,14 +180,15 @@ function renderCanvas(): void {
   batch.forEach((shape, idx) => {
     const card = createShapeCard(
       shape.svg,
-      `${shape.mode}`,
+      `${shape.mode} · ${shape.dna.mix_mode}`,
       false,
       () => {
         state.maximizedIndex = idx;
         renderCanvas();
       },
       () => handleCopySvg(shape.svg),
-      () => openSaveModal(shape.svg)
+      () => openSaveModal(shape.svg),
+      () => mutateFromDna(shape.dna)
     );
     card.addEventListener('mouseenter', () => {
       state.hoveredIndex = idx;
@@ -186,7 +206,8 @@ function createShapeCard(
   isMaximized: boolean,
   onLeftClick: () => void,
   onRightClick: () => void,
-  onSave?: () => void
+  onSave?: () => void,
+  onMutate?: () => void
 ): HTMLElement {
   const card = document.createElement('div');
   card.className = `shape-card${isMaximized ? ' is-maximized' : ''}`;
@@ -195,6 +216,7 @@ function createShapeCard(
     <div class="shape-card-overlay">
       <span class="shape-label">${escapeHtml(label)}</span>
       <div class="shape-card-actions">
+        ${onMutate ? '<button class="mini-btn mutate-btn" title="Mutate Variations (M)">Mutate</button>' : ''}
         ${onSave ? '<button class="mini-btn save-btn" title="Save to Box (Ctrl+S)">Save</button>' : ''}
         <button class="mini-btn copy-btn" title="Copy SVG (Right-Click)">Copy</button>
       </div>
@@ -203,6 +225,11 @@ function createShapeCard(
 
   card.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
+    if (target.closest('.mutate-btn')) {
+      e.stopPropagation();
+      onMutate?.();
+      return;
+    }
     if (target.closest('.save-btn')) {
       e.stopPropagation();
       onSave?.();
@@ -233,6 +260,20 @@ async function handleCopySvg(svg: string): Promise<void> {
   }
 }
 
+function pushBatchToHistory(batch: GeneratedShape[]): void {
+  if (state.historyIndex < state.history.length - 1) {
+    state.history = state.history.slice(0, state.historyIndex + 1);
+  }
+  state.history.push(batch);
+
+  while (state.history.length > state.historyLimit) {
+    state.history.shift();
+  }
+  state.historyIndex = state.history.length - 1;
+  updateHistoryButtons();
+  renderCanvas();
+}
+
 async function generateNewBatch(): Promise<void> {
   state.previewSavedShape = null;
   state.maximizedIndex = null;
@@ -245,23 +286,24 @@ async function generateNewBatch(): Promise<void> {
       mode: state.mode,
       complexity: state.complexity,
       color_theory: state.colorTheory,
+      mix_mode: state.mixMode,
       stroke_width: stroke,
     });
-
-    // Truncate forward redo history if we branched from middle
-    if (state.historyIndex < state.history.length - 1) {
-      state.history = state.history.slice(0, state.historyIndex + 1);
-    }
-    state.history.push(batch);
-
-    while (state.history.length > state.historyLimit) {
-      state.history.shift();
-    }
-    state.historyIndex = state.history.length - 1;
-    updateHistoryButtons();
-    renderCanvas();
+    pushBatchToHistory(batch);
   } catch (err) {
     showToast(`Generation error: ${err}`, true);
+  }
+}
+
+async function mutateFromDna(dna: ShapeDna): Promise<void> {
+  state.previewSavedShape = null;
+  state.maximizedIndex = null;
+  try {
+    const batch = await api.mutateShape(dna);
+    pushBatchToHistory(batch);
+    showToast('Generated 4 DNA variations');
+  } catch (err) {
+    showToast(`Mutation error: ${err}`, true);
   }
 }
 
@@ -403,6 +445,20 @@ function getActiveSvgForAction(): string | null {
   return batch[0]?.svg ?? null;
 }
 
+function getActiveDnaForMutate(): ShapeDna | null {
+  if (state.previewSavedShape) {
+    return extractDnaFromSvg(state.previewSavedShape.svg);
+  }
+  const batch = currentBatch();
+  if (state.maximizedIndex !== null && batch[state.maximizedIndex]) {
+    return batch[state.maximizedIndex].dna;
+  }
+  if (state.hoveredIndex !== null && batch[state.hoveredIndex]) {
+    return batch[state.hoveredIndex].dna;
+  }
+  return batch[0]?.dna ?? null;
+}
+
 function openSaveModal(svg: string): void {
   pendingSaveSvg = svg;
   saveShapeBox.innerHTML = '';
@@ -453,6 +509,10 @@ document.querySelectorAll<HTMLButtonElement>('.mode-group .seg-btn').forEach((bt
 
 complexitySelect.addEventListener('change', () => {
   state.complexity = complexitySelect.value as Complexity;
+});
+
+mixModeSelect.addEventListener('change', () => {
+  state.mixMode = mixModeSelect.value as MixMode;
 });
 
 colorTheorySelect.addEventListener('change', () => {
@@ -650,6 +710,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
     e.preventDefault();
     generateNewBatch();
+  } else if (e.key.toLowerCase() === 'm') {
+    const dna = getActiveDnaForMutate();
+    if (dna) mutateFromDna(dna);
   } else if (e.key === '1') {
     setMode('organic');
   } else if (e.key === '2') {
