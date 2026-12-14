@@ -21,10 +21,10 @@
         </div>
 
         <div class="topbar-group mode-group" role="group" aria-label="Shape Type">
-          <button class="seg-btn active" data-mode="organic" title="Organic Blobs &amp; Curves (1)">
+          <button class="seg-btn" data-mode="organic" title="Organic Blobs &amp; Curves (1)">
             Organic <kbd>1</kbd>
           </button>
-          <button class="seg-btn" data-mode="geometric" title="Geometric &amp; Symmetrical (2)">
+          <button class="seg-btn active" data-mode="geometric" title="Geometric &amp; Symmetrical (2)">
             Geometric <kbd>2</kbd>
           </button>
           <button class="seg-btn" data-mode="abstract" title="Abstract &amp; Modular (3)">
@@ -52,6 +52,49 @@
             </select>
           </label>
 
+          <!-- Stencil / Guide Popover -->
+          <div class="popover-wrap">
+            <button id="btn-guide-popover" class="control-label popover-trigger" type="button" title="Stencil / Guide Shape">
+              <span>Guide</span>
+              <strong id="guide-summary">None</strong>
+              <span class="caret">&#9662;</span>
+            </button>
+            <div id="guide-popover" class="popover-card" hidden>
+              <div class="popover-section">
+                <span class="popover-title">Stencil Shape</span>
+                <div class="chip-grid" id="guide-kind-chips">
+                  <button type="button" class="chip-btn active" data-guide="none">None</button>
+                  <button type="button" class="chip-btn" data-guide="circle">Circle</button>
+                  <button type="button" class="chip-btn" data-guide="square">Square</button>
+                  <button type="button" class="chip-btn" data-guide="rounded_square">Rounded</button>
+                  <button type="button" class="chip-btn" data-guide="triangle">Triangle</button>
+                  <button type="button" class="chip-btn" data-guide="hexagon">Hexagon</button>
+                  <button type="button" class="chip-btn" data-guide="star">Star</button>
+                  <button type="button" class="chip-btn" data-guide="custom">Custom</button>
+                </div>
+              </div>
+              <div class="popover-section">
+                <label class="popover-row">
+                  <span>Behavior</span>
+                  <select id="guide-action-select">
+                    <option value="clip" selected>Clip Inside</option>
+                    <option value="frame">Frame Container</option>
+                    <option value="morph">Morph Shape</option>
+                  </select>
+                </label>
+                <label class="popover-check">
+                  <input id="guide-outline-check" type="checkbox" checked />
+                  <span>Include guide outline</span>
+                </label>
+              </div>
+              <div class="popover-footer">
+                <button type="button" id="btn-open-sketch" class="secondary-btn full-width">
+                  Draw / Paste SVG Path...
+                </button>
+              </div>
+            </div>
+          </div>
+
           <label class="control-label" title="Color Theory">
             <span>Palette</span>
             <select id="color-theory-select" aria-label="Color Theory">
@@ -73,11 +116,56 @@
               min="0"
               max="20"
               step="0.5"
-              value="2"
+              value="0"
               aria-label="Stroke width in pixels"
             />
             <span class="unit">px</span>
           </label>
+
+          <!-- Size, Units & Laser Popover -->
+          <div class="popover-wrap">
+            <button id="btn-size-popover" class="control-label popover-trigger" type="button" title="Output Size, Units &amp; Laser Mode">
+              <span>Size</span>
+              <strong id="size-summary">400&times;400 px</strong>
+              <span class="caret">&#9662;</span>
+            </button>
+            <div id="size-popover" class="popover-card popover-wide" hidden>
+              <div class="popover-section">
+                <span class="popover-title">Dimensions &amp; Physical Unit</span>
+                <div class="dim-row">
+                  <input id="output-width-input" type="number" min="1" max="5000" step="1" value="400" aria-label="Width" />
+                  <span class="dim-x">&times;</span>
+                  <input id="output-height-input" type="number" min="1" max="5000" step="1" value="400" aria-label="Height" />
+                  <select id="output-unit-select" aria-label="Unit">
+                    <option value="px" selected>px</option>
+                    <option value="mm">mm</option>
+                    <option value="cm">cm</option>
+                    <option value="in">in</option>
+                  </select>
+                </div>
+              </div>
+              <div class="popover-section">
+                <span class="popover-title">Quick Presets</span>
+                <div class="chip-grid" id="size-preset-chips">
+                  <button type="button" class="chip-btn" data-w="400" data-h="400" data-u="px">400px</button>
+                  <button type="button" class="chip-btn" data-w="50" data-h="50" data-u="mm">50mm</button>
+                  <button type="button" class="chip-btn" data-w="100" data-h="100" data-u="mm">100mm</button>
+                  <button type="button" class="chip-btn" data-w="200" data-h="100" data-u="mm">200&times;100mm</button>
+                  <button type="button" class="chip-btn" data-w="4" data-h="4" data-u="in">4&times;4 in</button>
+                </div>
+              </div>
+              <div class="popover-section">
+                <label class="popover-row">
+                  <span>Laser Output</span>
+                  <select id="laser-mode-select">
+                    <option value="standard" selected>Standard (Fill + Stroke)</option>
+                    <option value="cut">Laser Cut (Hairline)</option>
+                    <option value="engrave">Laser Engrave (Fill Only)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="topbar-group action-group">
@@ -142,6 +230,39 @@
             </div>
           </div>
         </aside>
+      </div>
+
+      <!-- Custom Guide Sketch / Paste Modal -->
+      <div id="guide-modal" class="modal-backdrop" hidden>
+        <div class="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
+          <div class="modal-header">
+            <h3 id="guide-modal-title">Custom Stencil / Guide Shape</h3>
+            <button class="icon-btn modal-close" data-close="guide-modal">&times;</button>
+          </div>
+          <div class="modal-body">
+            <div class="sketch-toolbar">
+              <div class="sketch-tools">
+                <button type="button" class="chip-btn active" data-sketch-tool="freehand">Freehand</button>
+                <button type="button" class="chip-btn" data-sketch-tool="circle">Circle</button>
+                <button type="button" class="chip-btn" data-sketch-tool="rect">Rectangle</button>
+              </div>
+              <button type="button" id="btn-clear-sketch" class="secondary-btn">Clear</button>
+            </div>
+            <div class="sketch-pad-wrap">
+              <svg id="sketch-svg" viewBox="0 0 400 400" width="320" height="320">
+                <path id="sketch-preview-path" d="" fill="rgba(99,102,241,0.18)" stroke="var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+              </svg>
+            </div>
+            <label class="field">
+              <span>Or Paste SVG / Path <code>d="..."</code> (from Illustrator, CorelDRAW, Inkscape)</span>
+              <textarea id="custom-svg-input" rows="3" placeholder="M 50 50 L 350 50 L 200 350 Z  (or paste full <svg>...</svg>)"></textarea>
+            </label>
+            <div class="modal-footer">
+              <button type="button" class="secondary-btn modal-close" data-close="guide-modal">Cancel</button>
+              <button type="button" id="btn-apply-guide" class="primary-btn">Use Custom Guide</button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Save Shape Modal -->

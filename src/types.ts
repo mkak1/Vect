@@ -1,6 +1,26 @@
 export type ShapeMode = 'organic' | 'geometric' | 'abstract';
 export type Complexity = 'simple' | 'balanced' | 'intricate';
 export type MixMode = 'auto' | 'pure' | 'modifier' | 'hybrid';
+export type OutputUnit = 'px' | 'mm' | 'cm' | 'in';
+export type LaserMode = 'standard' | 'cut' | 'engrave';
+export type GuideKind =
+  | 'none'
+  | 'circle'
+  | 'square'
+  | 'rounded_square'
+  | 'triangle'
+  | 'hexagon'
+  | 'star'
+  | 'custom';
+export type GuideAction = 'clip' | 'frame' | 'morph';
+
+export interface GuideConfig {
+  kind: GuideKind;
+  action: GuideAction;
+  custom_path: string | null;
+  include_outline: boolean;
+}
+
 export type ColorTheory =
   | 'analogous'
   | 'complementary'
@@ -16,6 +36,11 @@ export interface GenerateParams {
   color_theory: ColorTheory;
   mix_mode: MixMode;
   stroke_width: number;
+  output_width: number;
+  output_height: number;
+  output_unit: OutputUnit;
+  laser_mode: LaserMode;
+  guide: GuideConfig;
 }
 
 export interface ShapeDna {
@@ -24,6 +49,11 @@ export interface ShapeDna {
   color_theory: ColorTheory;
   mix_mode: MixMode;
   stroke_width: number;
+  output_width?: number;
+  output_height?: number;
+  output_unit?: OutputUnit;
+  laser_mode?: LaserMode;
+  guide?: GuideConfig;
   archetype: number;
   secondary_archetype: number;
   modifier_kind: number;

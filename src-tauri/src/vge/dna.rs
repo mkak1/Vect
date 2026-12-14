@@ -1,7 +1,10 @@
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
-use super::{ColorTheory, Complexity, GenerateParams, MixMode, ShapeMode};
+use super::guide::GuideConfig;
+use super::{
+    default_dim, ColorTheory, Complexity, GenerateParams, LaserMode, MixMode, OutputUnit, ShapeMode,
+};
 
 /// Parametric "Genome" for deterministic shape generation and mutation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -11,6 +14,16 @@ pub struct ShapeDna {
     pub color_theory: ColorTheory,
     pub mix_mode: MixMode,
     pub stroke_width: f64,
+    #[serde(default = "default_dim")]
+    pub output_width: f64,
+    #[serde(default = "default_dim")]
+    pub output_height: f64,
+    #[serde(default)]
+    pub output_unit: OutputUnit,
+    #[serde(default)]
+    pub laser_mode: LaserMode,
+    #[serde(default)]
+    pub guide: GuideConfig,
     pub archetype: usize,
     pub secondary_archetype: usize,
     pub modifier_kind: usize,
@@ -38,7 +51,7 @@ impl ShapeDna {
         archetype_override: Option<usize>,
         effective_mix: Option<MixMode>,
     ) -> Self {
-        let archetype = archetype_override.unwrap_or_else(|| rng.gen_range(0..6)) % 6;
+        let archetype = archetype_override.unwrap_or_else(|| rng.gen_range(0..10)) % 10;
         let resolved_mix = effective_mix.unwrap_or_else(|| match params.mix_mode {
             MixMode::Auto => match rng.gen_range(0..3) {
                 0 => MixMode::Pure,
@@ -60,8 +73,13 @@ impl ShapeDna {
             color_theory: params.color_theory,
             mix_mode: resolved_mix,
             stroke_width: params.stroke_width,
+            output_width: params.output_width,
+            output_height: params.output_height,
+            output_unit: params.output_unit,
+            laser_mode: params.laser_mode,
+            guide: params.guide.clone(),
             archetype,
-            secondary_archetype: rng.gen_range(0..6),
+            secondary_archetype: rng.gen_range(0..10),
             modifier_kind: rng.gen_range(0..3),
             symmetry: rng.gen_range(sym_min..=sym_max),
             layers: rng.gen_range(layer_min..=layer_max),

@@ -2,12 +2,12 @@ use rand::Rng;
 use std::f64::consts::TAU;
 
 use super::dna::ShapeDna;
-use super::geom_util::{filleted_polygon_path, Pt};
-use super::PathElement;
+use super::geom_util::{catmull_rom_closed_path, filleted_polygon_path, Pt};
+use super::{Complexity, PathElement};
 
-fn superformula_r(theta: f64, m: f64, n1: f64, n2: f64, n3: f64, a: f64, b: f64) -> f64 {
-    let t1 = ((m * theta / 4.0).cos() / a).abs().powf(n2);
-    let t2 = ((m * theta / 4.0).sin() / b).abs().powf(n3);
+fn superformula_r(theta: f64, m: f64, n1: f64, n2: f64, n3: f64) -> f64 {
+    let t1 = (m * theta / 4.0).cos().abs().powf(n2);
+    let t2 = (m * theta / 4.0).sin().abs().powf(n3);
     let sum = t1 + t2;
     if sum < 1e-9 {
         1.0
@@ -16,7 +16,7 @@ fn superformula_r(theta: f64, m: f64, n1: f64, n2: f64, n3: f64, a: f64, b: f64)
     }
 }
 
-fn superformula_path(
+fn superformula_bezier_path(
     m: f64,
     n1: f64,
     n2: f64,
@@ -30,27 +30,33 @@ fn superformula_path(
 
     for i in 0..samples {
         let theta = (i as f64 / samples as f64) * TAU;
-        let r = superformula_r(theta, m, n1, n2, n3, 1.0, 1.0);
+        let r = superformula_r(theta, m, n1, n2, n3);
         if r.is_finite() && r > max_r {
             max_r = r;
         }
         raw.push((theta, r));
     }
 
-    let mut d = String::new();
-    for (idx, (theta, r)) in raw.iter().enumerate() {
-        let norm_r = (r / max_r) * radius;
-        let a = theta + rot;
-        let x = 200.0 + norm_r * a.cos();
-        let y = 200.0 + norm_r * a.sin();
-        if idx == 0 {
-            d.push_str(&format!("M {:.2} {:.2}", x, y));
-        } else {
-            d.push_str(&format!(" L {:.2} {:.2}", x, y));
-        }
-    }
-    d.push_str(" Z");
-    d
+    let pts: Vec<Pt> = raw
+        .into_iter()
+        .map(|(theta, r)| {
+            let norm_r = (r / max_r) * radius;
+            let a = theta + rot;
+            Pt {
+                x: 200.0 + norm_r * a.cos(),
+                y: 200.0 + norm_r * a.sin(),
+            }
+        })
+        .collect();
+
+    catmull_rom_closed_path(&pts, 1.0)
+}
+
+fn circle_path(cx: f64, cy: f64, r: f64) -> String {
+    format!(
+        "M {:.2} {:.2} A {:.2} {:.2} 0 1 0 {:.2} {:.2} A {:.2} {:.2} 0 1 0 {:.2} {:.2} Z",
+        cx - r, cy, r, r, cx + r, cy, r, r, cx - r, cy
+    )
 }
 
 fn polygon_pts(cx: f64, cy: f64, sides: usize, radius: f64, rot: f64) -> Vec<Pt> {
@@ -79,6 +85,70 @@ fn star_pts(cx: f64, cy: f64, points: usize, outer_r: f64, inner_r: f64, rot: f6
         .collect()
 }
 
+
+fn subdivide_quadtree<R: Rng>(
+    rng: &mut R,
+    out: &mut Vec<PathElement>,
+    palette: &[String],
+    x: f64,
+    y: f64,
+    size: f64,
+    depth: usize,
+    max_depth: usize,
+) {
+    if depth < max_depth && (depth == 0 || rng.gen_bool(0.62)) {
+        let half = size / 2.0;
+        subdivide_quadtree(rng, out, palette, x, y, half, depth + 1, max_depth);
+        subdivide_quadtree(rng, out, palette, x + half, y, half, depth + 1, max_depth);
+        subdivide_quadtree(rng, out, palette, x, y + half, half, depth + 1, max_depth);
+        subdivide_quadtree(rng, out, palette, x + half, y + half, half, depth + 1, max_depth);
+        return;
+    }
+
+    if rng.gen_bool(0.14) {
+        return;
+    }
+
+    let col = palette[rng.gen_range(0..palette.len())].clone();
+    let pad = size * 0.05;
+    let ix = x + pad;
+    let iy = y + pad;
+    let s = size - pad * 2.0;
+
+    let d = match rng.gen_range(0..5) {
+        0 => circle_path(x + size / 2.0, y + size / 2.0, s * 0.48),
+        1 => format!(
+            "{} {}",
+            circle_path(x + size / 2.0, y + size / 2.0, s * 0.48),
+            circle_path(x + size / 2.0, y + size / 2.0, s * 0.22)
+        ),
+        2 => format!(
+            "M {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z",
+            ix, iy, ix + s, iy, s, s, ix, iy + s
+        ),
+        3 => format!(
+            "M {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+            ix, iy + s * 0.5, s * 0.5, s * 0.5, ix + s, iy + s * 0.5, ix + s, iy + s, ix, iy + s
+        ),
+        _ => filleted_polygon_path(
+            &[
+                Pt { x: ix, y: iy },
+                Pt { x: ix + s, y: iy },
+                Pt { x: ix + s, y: iy + s },
+                Pt { x: ix, y: iy + s },
+            ],
+            0.20,
+        ),
+    };
+
+    out.push(PathElement {
+        d,
+        closed: true,
+        fill: Some(col),
+        even_odd: true,
+    });
+}
+
 pub fn generate_geometric<R: Rng>(
     rng: &mut R,
     dna: &ShapeDna,
@@ -87,20 +157,28 @@ pub fn generate_geometric<R: Rng>(
     let mut elements = Vec::new();
     let base_rot = rng.gen_range(0.0..TAU);
 
-    match dna.archetype % 6 {
-        // 0: Concentric Superformula (or Compound Even-Odd Cutout Ring)
+    match dna.archetype % 10 {
+        // 0: Smooth Cubic-Bezier Superformula / Concentric Cutout Ring
         0 => {
-            let layers = dna.layers.clamp(2, 5);
-            let samples = (dna.m as usize * 8).clamp(48, 96);
+            let layers = dna.layers.clamp(2, 4);
+            let samples = (dna.m as usize * 4).clamp(28, 48);
 
-            if dna.cutout_mode && layers >= 2 {
-                let outer = superformula_path(dna.m, dna.n1, dna.n2, dna.n3, 152.0, base_rot, samples);
-                let inner = superformula_path(
+            if dna.cutout_mode {
+                let outer = superformula_bezier_path(
                     dna.m,
-                    dna.n1,
-                    dna.n2,
-                    dna.n3,
-                    74.0,
+                    dna.n1.clamp(0.8, 3.5),
+                    dna.n2.clamp(0.8, 4.0),
+                    dna.n3.clamp(0.8, 4.0),
+                    150.0,
+                    base_rot,
+                    samples,
+                );
+                let inner = superformula_bezier_path(
+                    dna.m,
+                    dna.n1.clamp(0.8, 3.5),
+                    dna.n2.clamp(0.8, 4.0),
+                    dna.n3.clamp(0.8, 4.0),
+                    72.0,
                     base_rot + TAU / (dna.m * 2.0),
                     samples,
                 );
@@ -112,15 +190,15 @@ pub fn generate_geometric<R: Rng>(
                 });
             } else {
                 for layer in 0..layers {
-                    let scale = 1.0 - (layer as f64) * (0.72 / layers as f64);
+                    let scale = 1.0 - (layer as f64) * (0.68 / layers as f64);
                     let rot_step = if layer % 2 == 1 { TAU / (dna.m * 2.0) } else { 0.0 };
-                    let d = superformula_path(
+                    let d = superformula_bezier_path(
                         dna.m,
-                        dna.n1,
-                        dna.n2,
-                        dna.n3,
-                        152.0 * scale,
-                        base_rot + rot_step + dna.twist * 0.25 * layer as f64,
+                        dna.n1.clamp(0.8, 3.5),
+                        dna.n2.clamp(0.8, 4.0),
+                        dna.n3.clamp(0.8, 4.0),
+                        150.0 * scale,
+                        base_rot + rot_step,
                         samples,
                     );
                     elements.push(PathElement {
@@ -132,238 +210,20 @@ pub fn generate_geometric<R: Rng>(
                 }
             }
         }
-        // 1: Radial Symmetrical Filleted Rosette
+
+        // 1: Sacred Geometry (Seed of Life / Concentric Precision Arcs)
         1 => {
-            let symmetry = dna.symmetry.clamp(4, 16);
-            let rings = dna.layers.clamp(2, 4);
-
-            let outer_pts = polygon_pts(200.0, 200.0, symmetry, 152.0, base_rot);
-            elements.push(PathElement {
-                d: filleted_polygon_path(&outer_pts, dna.fillet),
-                closed: true,
-                fill: Some(palette[0].clone()),
-                even_odd: false,
-            });
-
-            for ring in 0..rings {
-                let r_outer = 144.0 - (ring as f64) * (96.0 / rings as f64);
-                let r_mid = r_outer * 0.68;
-                let r_inner = r_outer * 0.32;
-                let spread = (TAU / symmetry as f64) * 0.38;
-                let ring_rot = base_rot + (ring as f64) * (TAU / (symmetry as f64 * 2.0));
-
-                let color_a = palette[(ring + 1) % palette.len()].clone();
-                let color_b = palette[(ring + 2) % palette.len()].clone();
-
-                for i in 0..symmetry {
-                    let a = ring_rot + (i as f64 / symmetry as f64) * TAU;
-                    let pts = vec![
-                        Pt { x: 200.0 + r_inner * a.cos(), y: 200.0 + r_inner * a.sin() },
-                        Pt { x: 200.0 + r_mid * (a - spread).cos(), y: 200.0 + r_mid * (a - spread).sin() },
-                        Pt { x: 200.0 + r_outer * a.cos(), y: 200.0 + r_outer * a.sin() },
-                        Pt { x: 200.0 + r_mid * (a + spread).cos(), y: 200.0 + r_mid * (a + spread).sin() },
-                    ];
-                    let fill = if symmetry % 2 == 0 && i % 2 == 1 {
-                        color_b.clone()
-                    } else {
-                        color_a.clone()
-                    };
-                    elements.push(PathElement {
-                        d: filleted_polygon_path(&pts, dna.fillet * 0.75),
-                        closed: true,
-                        fill: Some(fill),
-                        even_odd: false,
-                    });
-                }
-            }
-
-            let cap_pts = star_pts(200.0, 200.0, symmetry, 34.0, 18.0, base_rot);
-            elements.push(PathElement {
-                d: filleted_polygon_path(&cap_pts, dna.fillet),
-                closed: true,
-                fill: Some(palette[palette.len() - 1].clone()),
-                even_odd: false,
-            });
-        }
-        // 2: Spirograph / Hypotrochoid Closed Envelope
-        2 => {
-            let petals = dna.symmetry.clamp(5, 16);
-            let layers = dna.layers.clamp(2, 4);
-            let samples = 96;
-
-            for layer in 0..layers {
-                let scale = 1.0 - layer as f64 * (0.68 / layers as f64);
-                let r_big = 100.0 * scale;
-                let r_small = r_big / petals as f64;
-                let d_offset = r_small * (1.4 + dna.warp_amp * 4.5);
-                let max_extent = (r_big - r_small + d_offset).max(1.0);
-                let norm = (150.0 * scale) / max_extent;
-
-                let mut d = String::new();
-                for i in 0..samples {
-                    let t = (i as f64 / samples as f64) * TAU;
-                    let x_raw = (r_big - r_small) * t.cos() + d_offset * ((petals as f64 - 1.0) * t).cos();
-                    let y_raw = (r_big - r_small) * t.sin() - d_offset * ((petals as f64 - 1.0) * t).sin();
-                    let rx = x_raw * base_rot.cos() - y_raw * base_rot.sin();
-                    let ry = x_raw * base_rot.sin() + y_raw * base_rot.cos();
-                    let px = 200.0 + rx * norm;
-                    let py = 200.0 + ry * norm;
-                    if i == 0 {
-                        d.push_str(&format!("M {:.2} {:.2}", px, py));
-                    } else {
-                        d.push_str(&format!(" L {:.2} {:.2}", px, py));
-                    }
-                }
-                d.push_str(" Z");
-                elements.push(PathElement {
-                    d,
-                    closed: true,
-                    fill: Some(palette[layer % palette.len()].clone()),
-                    even_odd: false,
-                });
-            }
-        }
-        // 3: Sacred Filleted Star-Polygon & Orbiting Satellites (with optional cutout core)
-        3 => {
-            let n = dna.symmetry.clamp(5, 14);
-            let half_step = TAU / (n as f64 * 2.0);
-            let orbit_r = 108.0;
-            let sat_r = (36.0 - n as f64 * 0.8).max(20.0);
-
-            for i in 0..n {
-                let a = base_rot + (i as f64 / n as f64) * TAU;
-                let cx = 200.0 + orbit_r * a.cos();
-                let cy = 200.0 + orbit_r * a.sin();
-                let sat_pts = polygon_pts(cx, cy, 4, sat_r, a + dna.twist);
-                elements.push(PathElement {
-                    d: filleted_polygon_path(&sat_pts, dna.fillet),
-                    closed: true,
-                    fill: Some(palette[i % 2].clone()),
-                    even_odd: false,
-                });
-            }
-
-            let outer_star = filleted_polygon_path(
-                &star_pts(200.0, 200.0, n, 118.0, 62.0, base_rot),
-                dna.fillet * 0.7,
-            );
-            if dna.cutout_mode {
-                let inner_hole = filleted_polygon_path(
-                    &polygon_pts(200.0, 200.0, n, 44.0, base_rot + half_step),
-                    dna.fillet,
-                );
-                elements.push(PathElement {
-                    d: format!("{} {}", outer_star, inner_hole),
-                    closed: true,
-                    fill: Some(palette[2 % palette.len()].clone()),
-                    even_odd: true,
-                });
-            } else {
-                elements.push(PathElement {
-                    d: outer_star,
-                    closed: true,
-                    fill: Some(palette[2 % palette.len()].clone()),
-                    even_odd: false,
-                });
-                elements.push(PathElement {
-                    d: filleted_polygon_path(
-                        &star_pts(200.0, 200.0, n, 88.0, 44.0, base_rot + half_step),
-                        dna.fillet * 0.7,
-                    ),
-                    closed: true,
-                    fill: Some(palette[3 % palette.len()].clone()),
-                    even_odd: false,
-                });
-                elements.push(PathElement {
-                    d: filleted_polygon_path(&polygon_pts(200.0, 200.0, n, 40.0, base_rot), dna.fillet),
-                    closed: true,
-                    fill: Some(palette[4 % palette.len()].clone()),
-                    even_odd: false,
-                });
-            }
-        }
-        // 4: Kaleidoscopic Low-Poly Crystal Mosaic
-        4 => {
-            let sectors = dna.symmetry.clamp(5, 18);
-            let rings = dna.layers.clamp(2, 4);
-            let step_a = TAU / sectors as f64;
-
-            for ring in 0..rings {
-                let r_in = 22.0 + ring as f64 * (132.0 / rings as f64);
-                let r_out = 22.0 + (ring + 1) as f64 * (132.0 / rings as f64);
-                let twist = if ring % 2 == 1 { step_a * 0.5 } else { 0.0 };
-                let c_even = palette[(ring * 2) % palette.len()].clone();
-                let c_odd = palette[(ring * 2 + 1) % palette.len()].clone();
-
-                for s in 0..sectors {
-                    let a0 = base_rot + twist + s as f64 * step_a;
-                    let a1 = a0 + step_a;
-                    let am = a0 + step_a * 0.5;
-
-                    let p_in0 = (200.0 + r_in * a0.cos(), 200.0 + r_in * a0.sin());
-                    let p_in1 = (200.0 + r_in * a1.cos(), 200.0 + r_in * a1.sin());
-                    let p_out_m = (200.0 + r_out * am.cos(), 200.0 + r_out * am.sin());
-
-                    elements.push(PathElement {
-                        d: format!(
-                            "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                            p_in0.0, p_in0.1, p_in1.0, p_in1.1, p_out_m.0, p_out_m.1
-                        ),
-                        closed: true,
-                        fill: Some(if s % 2 == 0 { c_even.clone() } else { c_odd.clone() }),
-                        even_odd: false,
-                    });
-
-                    if ring + 1 < rings {
-                        let a_next_m = a1 + step_a * 0.5;
-                        let p_out_next = (200.0 + r_out * a_next_m.cos(), 200.0 + r_out * a_next_m.sin());
-                        elements.push(PathElement {
-                            d: format!(
-                                "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
-                                p_in1.0, p_in1.1, p_out_m.0, p_out_m.1, p_out_next.0, p_out_next.1
-                            ),
-                            closed: true,
-                            fill: Some(if s % 2 == 0 { c_odd.clone() } else { c_even.clone() }),
-                            even_odd: false,
-                        });
-                    }
-                }
-            }
-            elements.push(PathElement {
-                d: filleted_polygon_path(&polygon_pts(200.0, 200.0, sectors, 22.0, base_rot), dna.fillet),
-                closed: true,
-                fill: Some(palette[palette.len() - 1].clone()),
-                even_odd: false,
-            });
-        }
-        // 5: Scalloped Guilloché Wave-Polygons (with optional negative-space ring)
-        _ => {
-            let lobes = dna.symmetry.clamp(5, 18);
-            let layers = dna.layers.clamp(2, 5);
-            let samples = lobes * 8;
-
-            let make_wave = |base_r: f64, phase: f64| -> String {
-                let amp = base_r * (0.08 + dna.warp_amp * 0.35);
-                let mut d = String::new();
-                for i in 0..samples {
-                    let theta = (i as f64 / samples as f64) * TAU;
-                    let r = base_r + amp * (lobes as f64 * theta + phase).cos();
-                    let a = theta + base_rot;
-                    let x = 200.0 + r * a.cos();
-                    let y = 200.0 + r * a.sin();
-                    if i == 0 {
-                        d.push_str(&format!("M {:.2} {:.2}", x, y));
-                    } else {
-                        d.push_str(&format!(" L {:.2} {:.2}", x, y));
-                    }
-                }
-                d.push_str(" Z");
-                d
+            let folds = match dna.complexity {
+                Complexity::Simple => 6,
+                Complexity::Balanced => 8,
+                Complexity::Intricate => 12,
             };
+            let orbit_r = 56.0;
+            let ring_r = 66.0;
 
             if dna.cutout_mode {
-                let outer = make_wave(140.0, 0.0);
-                let inner = make_wave(68.0, std::f64::consts::PI);
+                let outer = circle_path(200.0, 200.0, 146.0);
+                let inner = circle_path(200.0, 200.0, 118.0);
                 elements.push(PathElement {
                     d: format!("{} {}", outer, inner),
                     closed: true,
@@ -371,16 +231,346 @@ pub fn generate_geometric<R: Rng>(
                     even_odd: true,
                 });
             } else {
-                for layer in 0..layers {
-                    let scale = 1.0 - layer as f64 * (0.72 / layers as f64);
-                    let phase = if layer % 2 == 1 { std::f64::consts::PI } else { 0.0 };
+                elements.push(PathElement {
+                    d: circle_path(200.0, 200.0, 140.0),
+                    closed: true,
+                    fill: Some("none".to_string()),
+                    even_odd: false,
+                });
+            }
+
+            for i in 0..folds {
+                let a = base_rot + (i as f64 / folds as f64) * TAU;
+                let cx = 200.0 + orbit_r * a.cos();
+                let cy = 200.0 + orbit_r * a.sin();
+                elements.push(PathElement {
+                    d: circle_path(cx, cy, ring_r),
+                    closed: true,
+                    fill: Some("none".to_string()),
+                    even_odd: false,
+                });
+            }
+
+            elements.push(PathElement {
+                d: circle_path(200.0, 200.0, 28.0),
+                closed: true,
+                fill: Some(palette[1 % palette.len()].clone()),
+                even_odd: false,
+            });
+        }
+
+        // 2: Islamic Star & Precision Polygon Lattice
+        2 => {
+            let points = dna.symmetry.clamp(6, 12);
+            let outer_r = 148.0;
+            let inner_r = outer_r * rng.gen_range(0.42..0.62);
+
+            let star_a = filleted_polygon_path(
+                &star_pts(200.0, 200.0, points, outer_r, inner_r, base_rot),
+                dna.fillet.min(0.18),
+            );
+            let star_b = filleted_polygon_path(
+                &star_pts(
+                    200.0,
+                    200.0,
+                    points,
+                    outer_r * 0.78,
+                    inner_r * 0.72,
+                    base_rot + TAU / (points as f64 * 2.0),
+                ),
+                dna.fillet.min(0.18),
+            );
+
+            if dna.cutout_mode {
+                let core = filleted_polygon_path(
+                    &polygon_pts(200.0, 200.0, points, inner_r * 0.55, base_rot),
+                    0.12,
+                );
+                elements.push(PathElement {
+                    d: format!("{} {}", star_a, core),
+                    closed: true,
+                    fill: Some(palette[0].clone()),
+                    even_odd: true,
+                });
+                elements.push(PathElement {
+                    d: star_b,
+                    closed: true,
+                    fill: Some(palette[1 % palette.len()].clone()),
+                    even_odd: false,
+                });
+            } else {
+                elements.push(PathElement {
+                    d: star_a,
+                    closed: true,
+                    fill: Some(palette[0].clone()),
+                    even_odd: false,
+                });
+                elements.push(PathElement {
+                    d: star_b,
+                    closed: true,
+                    fill: Some(palette[1 % palette.len()].clone()),
+                    even_odd: false,
+                });
+                let core = filleted_polygon_path(
+                    &polygon_pts(200.0, 200.0, points, inner_r * 0.52, base_rot),
+                    0.18,
+                );
+                elements.push(PathElement {
+                    d: core,
+                    closed: true,
+                    fill: Some(palette[2 % palette.len()].clone()),
+                    even_odd: false,
+                });
+            }
+        }
+
+        // 3: Guilloche / Spirograph Harmonics (Smooth Bezier Linework)
+        3 => {
+            let lobes = dna.symmetry.clamp(5, 11) as f64;
+            let big_r = 95.0;
+            let small_r = big_r / lobes;
+            let pen_d = small_r * rng.gen_range(1.4..2.4);
+            let rings = dna.layers.clamp(2, 4);
+            let samples = 96usize;
+
+            for ring in 0..rings {
+                let scale = 1.0 - (ring as f64) * 0.16;
+                let rot_off = (ring as f64) * 0.18;
+                let pts: Vec<Pt> = (0..samples)
+                    .map(|i| {
+                        let t = (i as f64 / samples as f64) * TAU;
+                        let k = (big_r - small_r) / small_r;
+                        let x = (big_r - small_r) * (t + rot_off).cos() + pen_d * (k * t).cos();
+                        let y = (big_r - small_r) * (t + rot_off).sin() - pen_d * (k * t).sin();
+                        Pt {
+                            x: 200.0 + x * scale,
+                            y: 200.0 + y * scale,
+                        }
+                    })
+                    .collect();
+
+                elements.push(PathElement {
+                    d: catmull_rom_closed_path(&pts, 1.0),
+                    closed: true,
+                    fill: Some("none".to_string()),
+                    even_odd: false,
+                });
+            }
+        }
+
+        // 4: Isometric 3-Tone Prism / Folded Facets
+        4 => {
+            let count = match dna.complexity {
+                Complexity::Simple => 1,
+                Complexity::Balanced => 3,
+                Complexity::Intricate => 4,
+            };
+            let s = if count == 1 { 112.0 } else { 58.0 };
+            let centers: Vec<(f64, f64)> = if count == 1 {
+                vec![(200.0, 200.0)]
+            } else {
+                (0..count)
+                    .map(|i| {
+                        let a = base_rot + (i as f64 / count as f64) * TAU;
+                        (200.0 + a.cos() * 68.0, 200.0 + a.sin() * 68.0)
+                    })
+                    .collect()
+            };
+
+            for (idx, (cx, cy)) in centers.into_iter().enumerate() {
+                let dx = s * 0.866;
+                let dy = s * 0.5;
+
+                // Top face
+                let top = format!(
+                    "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                    cx, cy - s,
+                    cx + dx, cy - dy,
+                    cx, cy,
+                    cx - dx, cy - dy
+                );
+                // Left face
+                let left = format!(
+                    "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                    cx - dx, cy - dy,
+                    cx, cy,
+                    cx, cy + s,
+                    cx - dx, cy + dy
+                );
+                // Right face
+                let right = format!(
+                    "M {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} L {:.2} {:.2} Z",
+                    cx, cy,
+                    cx + dx, cy - dy,
+                    cx + dx, cy + dy,
+                    cx, cy + s
+                );
+
+                elements.push(PathElement {
+                    d: top,
+                    closed: true,
+                    fill: Some(palette[idx % palette.len()].clone()),
+                    even_odd: false,
+                });
+                elements.push(PathElement {
+                    d: left,
+                    closed: true,
+                    fill: Some(palette[(idx + 1) % palette.len()].clone()),
+                    even_odd: false,
+                });
+                elements.push(PathElement {
+                    d: right,
+                    closed: true,
+                    fill: Some(palette[(idx + 2) % palette.len()].clone()),
+                    even_odd: false,
+                });
+            }
+        }
+
+        // 5: Bauhaus / Swiss Modular Grid
+        5 => {
+            let grid = match dna.complexity {
+                Complexity::Simple => 2,
+                Complexity::Balanced => 3,
+                Complexity::Intricate => 3,
+            };
+            let total = 260.0;
+            let cell = total / grid as f64;
+            let start = 200.0 - total / 2.0;
+
+            for r in 0..grid {
+                for c in 0..grid {
+                    if rng.gen_bool(0.18) {
+                        continue;
+                    }
+                    let x = start + c as f64 * cell;
+                    let y = start + r as f64 * cell;
+                    let col = palette[(r * grid + c) % palette.len()].clone();
+                    let kind = rng.gen_range(0..4);
+
+                    let d = match kind {
+                        // Quarter-circle wedge
+                        0 => format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z",
+                            x, y, x + cell, y, cell, cell, x, y + cell
+                        ),
+                        // Opposite quarter-circle
+                        1 => format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} Z",
+                            x + cell, y + cell, x, y + cell, cell, cell, x + cell, y
+                        ),
+                        // Full circle in cell
+                        2 => circle_path(x + cell / 2.0, y + cell / 2.0, cell * 0.46),
+                        // Clean square or rounded tile
+                        _ => {
+                            let pad = cell * 0.04;
+                            filleted_polygon_path(
+                                &[
+                                    Pt { x: x + pad, y: y + pad },
+                                    Pt { x: x + cell - pad, y: y + pad },
+                                    Pt { x: x + cell - pad, y: y + cell - pad },
+                                    Pt { x: x + pad, y: y + cell - pad },
+                                ],
+                                0.16,
+                            )
+                        }
+                    };
+
                     elements.push(PathElement {
-                        d: make_wave(136.0 * scale, phase),
+                        d,
                         closed: true,
-                        fill: Some(palette[layer % palette.len()].clone()),
+                        fill: Some(col),
                         even_odd: false,
                     });
                 }
+            }
+        }
+
+        // 6 & 7: Monument Valley 3D Isometric Architecture (Arches, Stairs, Ramps)
+        6 | 7 => {
+            return super::isometric_arch::generate_isometric_architecture(rng, dna, palette);
+        }
+
+        // 8: Recursive Quadtree Modular Composition
+        8 => {
+            let max_depth = match dna.complexity {
+                Complexity::Simple => 2,
+                Complexity::Balanced => 3,
+                Complexity::Intricate => 3,
+            };
+            subdivide_quadtree(rng, &mut elements, palette, 60.0, 60.0, 280.0, 0, max_depth);
+        }
+
+        // 9: Kinetic Stacked Totem / Architectural Monolith
+        _ => {
+            let blocks = match dna.complexity {
+                Complexity::Simple => 3,
+                Complexity::Balanced => 4,
+                Complexity::Intricate => 5,
+            };
+            let total_h = 260.0;
+            let step_h = total_h / blocks as f64;
+            let mut cur_y = 70.0;
+
+            for b in 0..blocks {
+                let w: f64 = rng.gen_range(84.0..180.0);
+                let h: f64 = step_h * rng.gen_range(0.75..0.95);
+                let cx: f64 = 200.0 + rng.gen_range(-18.0..18.0);
+                let x0 = cx - w / 2.0;
+                let col = palette[b % palette.len()].clone();
+
+                let d = match rng.gen_range(0..4) {
+                    0 => {
+                        // Archway block
+                        let r: f64 = w / 2.0;
+                        format!(
+                            "M {:.2} {:.2} L {:.2} {:.2} A {:.2} {:.2} 0 0 1 {:.2} {:.2} L {:.2} {:.2} Z",
+                            x0, cur_y + h, x0, cur_y + r.min(h * 0.6), r, r.min(h * 0.6), x0 + w, cur_y + r.min(h * 0.6), x0 + w, cur_y + h
+                        )
+                    }
+                    1 => {
+                        // Pill / Capsule
+                        filleted_polygon_path(
+                            &[
+                                Pt { x: x0, y: cur_y },
+                                Pt { x: x0 + w, y: cur_y },
+                                Pt { x: x0 + w, y: cur_y + h },
+                                Pt { x: x0, y: cur_y + h },
+                            ],
+                            0.44,
+                        )
+                    }
+                    2 => {
+                        // Sun / Circle disc with optional cutout
+                        let r = (w.min(h) * 0.52).max(20.0);
+                        if dna.cutout_mode {
+                            format!("{} {}", circle_path(cx, cur_y + h / 2.0, r), circle_path(cx, cur_y + h / 2.0, r * 0.42))
+                        } else {
+                            circle_path(cx, cur_y + h / 2.0, r)
+                        }
+                    }
+                    _ => {
+                        // Trapezoid / Pedestal
+                        let inset = w * 0.16;
+                        filleted_polygon_path(
+                            &[
+                                Pt { x: x0 + inset, y: cur_y },
+                                Pt { x: x0 + w - inset, y: cur_y },
+                                Pt { x: x0 + w, y: cur_y + h },
+                                Pt { x: x0, y: cur_y + h },
+                            ],
+                            0.10,
+                        )
+                    }
+                };
+
+                elements.push(PathElement {
+                    d,
+                    closed: true,
+                    fill: Some(col),
+                    even_odd: true,
+                });
+                cur_y += step_h;
             }
         }
     }

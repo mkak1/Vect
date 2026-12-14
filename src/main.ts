@@ -7,7 +7,12 @@ import type {
   ColorTheory,
   Complexity,
   GeneratedShape,
+  GuideAction,
+  GuideConfig,
+  GuideKind,
+  LaserMode,
   MixMode,
+  OutputUnit,
   SavedShape,
   ShapeDna,
   ShapeMode,
@@ -19,6 +24,11 @@ interface AppState {
   mixMode: MixMode;
   colorTheory: ColorTheory;
   strokeWidth: number;
+  outputWidth: number;
+  outputHeight: number;
+  outputUnit: OutputUnit;
+  laserMode: LaserMode;
+  guide: GuideConfig;
   history: GeneratedShape[][];
   historyIndex: number;
   historyLimit: number;
@@ -32,11 +42,16 @@ interface AppState {
 }
 
 const state: AppState = {
-  mode: 'organic',
+  mode: 'geometric',
   complexity: 'balanced',
   mixMode: 'auto',
   colorTheory: 'analogous',
-  strokeWidth: 2,
+  strokeWidth: 0,
+  outputWidth: 400,
+  outputHeight: 400,
+  outputUnit: 'px',
+  laserMode: 'standard',
+  guide: { kind: 'none', action: 'clip', custom_path: null, include_outline: true },
   history: [],
   historyIndex: -1,
   historyLimit: 25,
@@ -279,7 +294,7 @@ async function generateNewBatch(): Promise<void> {
   state.maximizedIndex = null;
   const stroke = Number.isFinite(parseFloat(strokeInput.value))
     ? Math.max(0, Math.min(20, parseFloat(strokeInput.value)))
-    : 2;
+    : 0;
 
   try {
     const batch = await api.generateBatch({
@@ -288,6 +303,11 @@ async function generateNewBatch(): Promise<void> {
       color_theory: state.colorTheory,
       mix_mode: state.mixMode,
       stroke_width: stroke,
+      output_width: state.outputWidth,
+      output_height: state.outputHeight,
+      output_unit: state.outputUnit,
+      laser_mode: state.laserMode,
+      guide: state.guide,
     });
     pushBatchToHistory(batch);
   } catch (err) {
@@ -521,7 +541,7 @@ colorTheorySelect.addEventListener('change', () => {
 
 strokeInput.addEventListener('change', () => {
   const val = parseFloat(strokeInput.value);
-  state.strokeWidth = Number.isFinite(val) ? Math.max(0, Math.min(20, val)) : 2;
+  state.strokeWidth = Number.isFinite(val) ? Math.max(0, Math.min(20, val)) : 0;
   strokeInput.value = String(state.strokeWidth);
 });
 
@@ -636,12 +656,232 @@ document.querySelectorAll<HTMLButtonElement>('.prefs-tab').forEach((tab) => {
   });
 });
 
+
+// --- Guide & Size Popovers + Custom Sketch Modal (v0.3.0) ---
+const btnGuidePopover = document.getElementById('btn-guide-popover') as HTMLButtonElement;
+const guidePopover = document.getElementById('guide-popover') as HTMLElement;
+const guideSummary = document.getElementById('guide-summary') as HTMLElement;
+const guideActionSelect = document.getElementById('guide-action-select') as HTMLSelectElement;
+const guideOutlineCheck = document.getElementById('guide-outline-check') as HTMLInputElement;
+const btnOpenSketch = document.getElementById('btn-open-sketch') as HTMLButtonElement;
+
+const btnSizePopover = document.getElementById('btn-size-popover') as HTMLButtonElement;
+const sizePopover = document.getElementById('size-popover') as HTMLElement;
+const sizeSummary = document.getElementById('size-summary') as HTMLElement;
+const outputWidthInput = document.getElementById('output-width-input') as HTMLInputElement;
+const outputHeightInput = document.getElementById('output-height-input') as HTMLInputElement;
+const outputUnitSelect = document.getElementById('output-unit-select') as HTMLSelectElement;
+const laserModeSelect = document.getElementById('laser-mode-select') as HTMLSelectElement;
+
+const guideModal = document.getElementById('guide-modal') as HTMLElement;
+const sketchSvg = document.getElementById('sketch-svg') as unknown as SVGSVGElement;
+const sketchPreviewPath = document.getElementById('sketch-preview-path') as unknown as SVGPathElement;
+const customSvgInput = document.getElementById('custom-svg-input') as HTMLTextAreaElement;
+const btnClearSketch = document.getElementById('btn-clear-sketch') as HTMLButtonElement;
+const btnApplyGuide = document.getElementById('btn-apply-guide') as HTMLButtonElement;
+
+const GUIDE_LABELS: Record<GuideKind, string> = {
+  none: 'None',
+  circle: 'Circle',
+  square: 'Square',
+  rounded_square: 'Rounded',
+  triangle: 'Triangle',
+  hexagon: 'Hexagon',
+  star: 'Star',
+  custom: 'Custom',
+};
+
+function updateGuideUi(): void {
+  guideSummary.textContent = GUIDE_LABELS[state.guide.kind] ?? 'None';
+  document.querySelectorAll<HTMLButtonElement>('#guide-kind-chips .chip-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.guide === state.guide.kind);
+  });
+}
+
+function updateSizeUi(): void {
+  const laserTag =
+    state.laserMode === 'cut' ? ' · Cut' : state.laserMode === 'engrave' ? ' · Engrave' : '';
+  sizeSummary.textContent = `${state.outputWidth}×${state.outputHeight} ${state.outputUnit}${laserTag}`;
+}
+
+function closeAllPopovers(): void {
+  guidePopover.hidden = true;
+  sizePopover.hidden = true;
+}
+
+btnGuidePopover.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const next = guidePopover.hidden;
+  closeAllPopovers();
+  guidePopover.hidden = !next;
+});
+
+btnSizePopover.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const next = sizePopover.hidden;
+  closeAllPopovers();
+  sizePopover.hidden = !next;
+});
+
+guidePopover.addEventListener('click', (e) => e.stopPropagation());
+sizePopover.addEventListener('click', (e) => e.stopPropagation());
+document.addEventListener('click', closeAllPopovers);
+
+document.querySelectorAll<HTMLButtonElement>('#guide-kind-chips .chip-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const kind = btn.dataset.guide as GuideKind;
+    if (kind === 'custom' && !state.guide.custom_path) {
+      closeAllPopovers();
+      guideModal.hidden = false;
+      return;
+    }
+    state.guide.kind = kind;
+    updateGuideUi();
+    generateNewBatch();
+  });
+});
+
+guideActionSelect.addEventListener('change', () => {
+  state.guide.action = guideActionSelect.value as GuideAction;
+  if (state.guide.kind !== 'none') generateNewBatch();
+});
+
+guideOutlineCheck.addEventListener('change', () => {
+  state.guide.include_outline = guideOutlineCheck.checked;
+  if (state.guide.kind !== 'none') generateNewBatch();
+});
+
+btnOpenSketch.addEventListener('click', () => {
+  closeAllPopovers();
+  if (state.guide.custom_path) {
+    customSvgInput.value = state.guide.custom_path;
+    if (!state.guide.custom_path.includes('<')) {
+      sketchPreviewPath.setAttribute('d', state.guide.custom_path);
+    }
+  }
+  guideModal.hidden = false;
+});
+
+function syncDimensionsFromInputs(): void {
+  const w = parseFloat(outputWidthInput.value);
+  const h = parseFloat(outputHeightInput.value);
+  state.outputWidth = Number.isFinite(w) && w > 0 ? Math.min(5000, w) : 400;
+  state.outputHeight = Number.isFinite(h) && h > 0 ? Math.min(5000, h) : 400;
+  state.outputUnit = outputUnitSelect.value as OutputUnit;
+  state.laserMode = laserModeSelect.value as LaserMode;
+  updateSizeUi();
+}
+
+[outputWidthInput, outputHeightInput, outputUnitSelect, laserModeSelect].forEach((el) => {
+  el.addEventListener('change', () => {
+    syncDimensionsFromInputs();
+    generateNewBatch();
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('#size-preset-chips .chip-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    outputWidthInput.value = btn.dataset.w ?? '400';
+    outputHeightInput.value = btn.dataset.h ?? '400';
+    outputUnitSelect.value = btn.dataset.u ?? 'px';
+    syncDimensionsFromInputs();
+    generateNewBatch();
+  });
+});
+
+// Interactive Sketch Pad (Freehand / Circle / Rect)
+let sketchTool: 'freehand' | 'circle' | 'rect' = 'freehand';
+let isDrawing = false;
+let startPt: { x: number; y: number } | null = null;
+let freehandPts: Array<{ x: number; y: number }> = [];
+
+document.querySelectorAll<HTMLButtonElement>('[data-sketch-tool]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sketchTool = btn.dataset.sketchTool as 'freehand' | 'circle' | 'rect';
+    document.querySelectorAll<HTMLButtonElement>('[data-sketch-tool]').forEach((b) => {
+      b.classList.toggle('active', b === btn);
+    });
+  });
+});
+
+function toSvgCoords(e: PointerEvent): { x: number; y: number } {
+  const rect = sketchSvg.getBoundingClientRect();
+  return {
+    x: Math.round(((e.clientX - rect.left) / rect.width) * 400),
+    y: Math.round(((e.clientY - rect.top) / rect.height) * 400),
+  };
+}
+
+sketchSvg.addEventListener('pointerdown', (e) => {
+  isDrawing = true;
+  sketchSvg.setPointerCapture(e.pointerId);
+  startPt = toSvgCoords(e);
+  freehandPts = [startPt];
+});
+
+sketchSvg.addEventListener('pointermove', (e) => {
+  if (!isDrawing || !startPt) return;
+  const pt = toSvgCoords(e);
+  let d = '';
+  if (sketchTool === 'freehand') {
+    const last = freehandPts[freehandPts.length - 1];
+    if (Math.hypot(pt.x - last.x, pt.y - last.y) >= 4) {
+      freehandPts.push(pt);
+    }
+    if (freehandPts.length >= 2) {
+      d = `M ${freehandPts[0].x} ${freehandPts[0].y} ` +
+        freehandPts.slice(1).map((p) => `L ${p.x} ${p.y}`).join(' ') + ' Z';
+    }
+  } else if (sketchTool === 'circle') {
+    const r = Math.max(10, Math.round(Math.hypot(pt.x - startPt.x, pt.y - startPt.y)));
+    d = `M ${startPt.x - r} ${startPt.y} A ${r} ${r} 0 1 0 ${startPt.x + r} ${startPt.y} A ${r} ${r} 0 1 0 ${startPt.x - r} ${startPt.y} Z`;
+  } else {
+    const x0 = Math.min(startPt.x, pt.x);
+    const y0 = Math.min(startPt.y, pt.y);
+    const w = Math.max(10, Math.abs(pt.x - startPt.x));
+    const h = Math.max(10, Math.abs(pt.y - startPt.y));
+    d = `M ${x0} ${y0} L ${x0 + w} ${y0} L ${x0 + w} ${y0 + h} L ${x0} ${y0 + h} Z`;
+  }
+  if (d) {
+    sketchPreviewPath.setAttribute('d', d);
+    customSvgInput.value = d;
+  }
+});
+
+sketchSvg.addEventListener('pointerup', () => {
+  isDrawing = false;
+  startPt = null;
+});
+
+btnClearSketch.addEventListener('click', () => {
+  sketchPreviewPath.setAttribute('d', '');
+  customSvgInput.value = '';
+});
+
+btnApplyGuide.addEventListener('click', () => {
+  const val = customSvgInput.value.trim();
+  if (!val) {
+    showToast('Draw a shape or paste an SVG path first', true);
+    return;
+  }
+  state.guide.custom_path = val;
+  state.guide.kind = 'custom';
+  guideModal.hidden = true;
+  updateGuideUi();
+  generateNewBatch();
+});
+
 // Traditional Keyboard Shortcuts
 window.addEventListener('keydown', (e) => {
   const activeTag = (document.activeElement as HTMLElement | null)?.tagName;
   const isTyping = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
 
   if (e.key === 'Escape') {
+    closeAllPopovers();
+    if (!guideModal.hidden) {
+      guideModal.hidden = true;
+      return;
+    }
     if (!saveModal.hidden) {
       saveModal.hidden = true;
       return;

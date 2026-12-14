@@ -2,7 +2,7 @@ use rand::Rng;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use super::dna::ShapeDna;
-use super::geom_util::{tapered_ribbon_path, Pt};
+use super::geom_util::{catmull_rom_open_path, tapered_ribbon_path, Pt};
 use super::noise::Noise2D;
 use super::{Complexity, PathElement};
 
@@ -48,11 +48,8 @@ pub fn generate_abstract<R: Rng>(
                         even_odd: false,
                     });
                 } else {
-                    // Smooth open curl streamline
-                    let mut d = format!("M {:.2} {:.2}", pts[0].x, pts[0].y);
-                    for p in &pts[1..] {
-                        d.push_str(&format!(" L {:.2} {:.2}", p.x, p.y));
-                    }
+                    // Smooth Cubic-Bezier curl streamline
+                    let d = catmull_rom_open_path(&pts, 1.0);
                     elements.push(PathElement {
                         d,
                         closed: false,

@@ -361,8 +361,10 @@ pub fn scale_elements(elements: &mut [PathElement], scale: f64) {
     }
 }
 
-/// Scales and centers all paths uniformly inside `400x400` with `margin` padding.
-pub fn normalize_elements(elements: &mut [PathElement], margin: f64) {
+
+
+/// Scales and centers all paths uniformly inside `(0, 0) .. (vb_w, vb_h)` with `margin` padding.
+pub fn normalize_elements_to_box(elements: &mut [PathElement], vb_w: f64, vb_h: f64, margin: f64) {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -378,14 +380,218 @@ pub fn normalize_elements(elements: &mut [PathElement], margin: f64) {
 
     let w = (max_x - min_x).max(1.0);
     let h = (max_y - min_y).max(1.0);
-    let target = (400.0 - margin * 2.0).max(80.0);
-    let scale = (target / w.max(h)).clamp(0.45, 2.2);
+    let target_w = (vb_w - margin * 2.0).max(40.0);
+    let target_h = (vb_h - margin * 2.0).max(40.0);
+    let scale = (target_w / w).min(target_h / h).clamp(0.25, 3.0);
     let cx = (min_x + max_x) / 2.0;
     let cy = (min_y + max_y) / 2.0;
+    let dest_cx = vb_w / 2.0;
+    let dest_cy = vb_h / 2.0;
 
     for el in elements.iter_mut() {
         el.d = map_path_points(&el.d, scale, |x, y| {
-            (200.0 + (x - cx) * scale, 200.0 + (y - cy) * scale)
+            (dest_cx + (x - cx) * scale, dest_cy + (y - cy) * scale)
         });
     }
+}
+
+/// Normalizes a single SVG path `d` string to fit inside `(0, 0) .. (vb_w, vb_h)` with `margin`.
+pub fn normalize_single_path(d: &str, vb_w: f64, vb_h: f64, margin: f64) -> String {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    measure_path_bounds(d, &mut min_x, &mut min_y, &mut max_x, &mut max_y);
+    if !min_x.is_finite() || !max_x.is_finite() {
+        return String::new();
+    }
+    let w = (max_x - min_x).max(1.0);
+    let h = (max_y - min_y).max(1.0);
+    let target_w = (vb_w - margin * 2.0).max(40.0);
+    let target_h = (vb_h - margin * 2.0).max(40.0);
+    let scale = (target_w / w).min(target_h / h);
+    let cx = (min_x + max_x) / 2.0;
+    let cy = (min_y + max_y) / 2.0;
+    let dest_cx = vb_w / 2.0;
+    let dest_cy = vb_h / 2.0;
+
+    map_path_points(d, scale, |x, y| {
+        (dest_cx + (x - cx) * scale, dest_cy + (y - cy) * scale)
+    })
+}
+
+/// Samples points along an SVG path (`M`, `L`, `Q`, `C`, `A`, `Z`) for Guide Morphing.
+pub fn sample_path_polygon(d: &str, samples_per_seg: usize) -> Vec<Pt> {
+    let tokens = tokenize_path(d);
+    let mut pts = Vec::new();
+    let mut i = 0;
+    let mut cmd = 'M';
+    let mut cur = Pt { x: 0.0, y: 0.0 };
+    let steps = samples_per_seg.max(2);
+
+    while i < tokens.len() {
+        if let Token::Cmd(c) = tokens[i] {
+            cmd = c;
+            i += 1;
+            continue;
+        }
+        match cmd {
+            'M' => {
+                if i + 1 < tokens.len() {
+                    if let (Token::Num(x), Token::Num(y)) = (&tokens[i], &tokens[i + 1]) {
+                        cur = Pt { x: *x, y: *y };
+                        pts.push(cur);
+                    }
+                    i += 2;
+                    cmd = 'L';
+                } else { i += 1; }
+            }
+            'L' => {
+                if i + 1 < tokens.len() {
+                    if let (Token::Num(x), Token::Num(y)) = (&tokens[i], &tokens[i + 1]) {
+                        let next = Pt { x: *x, y: *y };
+                        for s in 1..=steps {
+                            let t = s as f64 / steps as f64;
+                            pts.push(Pt {
+                                x: cur.x + (next.x - cur.x) * t,
+                                y: cur.y + (next.y - cur.y) * t,
+                            });
+                        }
+                        cur = next;
+                    }
+                    i += 2;
+                } else { i += 1; }
+            }
+            'Q' => {
+                if i + 3 < tokens.len() {
+                    if let (Token::Num(x1), Token::Num(y1), Token::Num(x), Token::Num(y)) =
+                        (&tokens[i], &tokens[i + 1], &tokens[i + 2], &tokens[i + 3])
+                    {
+                        for s in 1..=steps {
+                            let t = s as f64 / steps as f64;
+                            let mt = 1.0 - t;
+                            pts.push(Pt {
+                                x: mt * mt * cur.x + 2.0 * mt * t * (*x1) + t * t * (*x),
+                                y: mt * mt * cur.y + 2.0 * mt * t * (*y1) + t * t * (*y),
+                            });
+                        }
+                        cur = Pt { x: *x, y: *y };
+                    }
+                    i += 4;
+                } else { i += 1; }
+            }
+            'C' => {
+                if i + 5 < tokens.len() {
+                    if let (
+                        Token::Num(x1), Token::Num(y1),
+                        Token::Num(x2), Token::Num(y2),
+                        Token::Num(x), Token::Num(y),
+                    ) = (&tokens[i], &tokens[i + 1], &tokens[i + 2], &tokens[i + 3], &tokens[i + 4], &tokens[i + 5])
+                    {
+                        for s in 1..=steps {
+                            let t = s as f64 / steps as f64;
+                            let mt = 1.0 - t;
+                            pts.push(Pt {
+                                x: mt * mt * mt * cur.x
+                                    + 3.0 * mt * mt * t * (*x1)
+                                    + 3.0 * mt * t * t * (*x2)
+                                    + t * t * t * (*x),
+                                y: mt * mt * mt * cur.y
+                                    + 3.0 * mt * mt * t * (*y1)
+                                    + 3.0 * mt * t * t * (*y2)
+                                    + t * t * t * (*y),
+                            });
+                        }
+                        cur = Pt { x: *x, y: *y };
+                    }
+                    i += 6;
+                } else { i += 1; }
+            }
+            'A' => {
+                if i + 6 < tokens.len() {
+                    if let (Token::Num(rx), Token::Num(ry), Token::Num(x), Token::Num(y)) =
+                        (&tokens[i], &tokens[i + 1], &tokens[i + 5], &tokens[i + 6])
+                    {
+                        // Sample arc midpoint & endpoint smoothly for circular/elliptical guides
+                        let mx = (cur.x + *x) / 2.0;
+                        let my = (cur.y + *y) / 2.0;
+                        let _ = (rx, ry, mx, my);
+                        let dx = *x - cur.x;
+                        let dy = *y - cur.y;
+                        let chord = (dx * dx + dy * dy).sqrt().max(1.0);
+                        let nx = -dy / chord;
+                        let ny = dx / chord;
+                        let bulge = (rx + ry) * 0.25;
+                        for s in 1..=steps {
+                            let t = s as f64 / steps as f64;
+                            let arc_lift = (std::f64::consts::PI * t).sin() * bulge;
+                            pts.push(Pt {
+                                x: cur.x + dx * t + nx * arc_lift,
+                                y: cur.y + dy * t + ny * arc_lift,
+                            });
+                        }
+                        cur = Pt { x: *x, y: *y };
+                    }
+                    i += 7;
+                } else { i += 1; }
+            }
+            _ => { i += 1; }
+        }
+    }
+    pts
+}
+
+
+/// Converts a closed loop of points into a smooth Cubic Bezier (`C`) SVG path.
+pub fn catmull_rom_closed_path(pts: &[Pt], tension: f64) -> String {
+    let n = pts.len();
+    if n < 3 {
+        return String::new();
+    }
+    let mut d = format!("M {:.2} {:.2}", pts[0].x, pts[0].y);
+    let factor = tension / 6.0;
+    for i in 0..n {
+        let p0 = pts[(i + n - 1) % n];
+        let p1 = pts[i];
+        let p2 = pts[(i + 1) % n];
+        let p3 = pts[(i + 2) % n];
+        let c1x = p1.x + (p2.x - p0.x) * factor;
+        let c1y = p1.y + (p2.y - p0.y) * factor;
+        let c2x = p2.x - (p3.x - p1.x) * factor;
+        let c2y = p2.y - (p3.y - p1.y) * factor;
+        d.push_str(&format!(
+            " C {:.2} {:.2}, {:.2} {:.2}, {:.2} {:.2}",
+            c1x, c1y, c2x, c2y, p2.x, p2.y
+        ));
+    }
+    d.push_str(" Z");
+    d
+}
+
+/// Converts an open polyline into a smooth Cubic Bezier (`C`) SVG path.
+pub fn catmull_rom_open_path(pts: &[Pt], tension: f64) -> String {
+    let n = pts.len();
+    if n < 2 {
+        return String::new();
+    }
+    if n == 2 {
+        return format!("M {:.2} {:.2} L {:.2} {:.2}", pts[0].x, pts[0].y, pts[1].x, pts[1].y);
+    }
+    let mut d = format!("M {:.2} {:.2}", pts[0].x, pts[0].y);
+    let factor = tension / 6.0;
+    for i in 0..(n - 1) {
+        let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
+        let p1 = pts[i];
+        let p2 = pts[i + 1];
+        let p3 = if i + 2 >= n { pts[n - 1] } else { pts[i + 2] };
+        let c1x = p1.x + (p2.x - p0.x) * factor;
+        let c1y = p1.y + (p2.y - p0.y) * factor;
+        let c2x = p2.x - (p3.x - p1.x) * factor;
+        let c2y = p2.y - (p3.y - p1.y) * factor;
+        d.push_str(&format!(
+            " C {:.2} {:.2}, {:.2} {:.2}, {:.2} {:.2}",
+            c1x, c1y, c2x, c2y, p2.x, p2.y
+        ));
+    }
+    d
 }
