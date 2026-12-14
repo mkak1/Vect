@@ -1,4 +1,4 @@
-name: Build Portable Windows Release
+name: Build Portable Windows & Linux Releases
 
 on:
   workflow_dispatch:
@@ -42,3 +42,48 @@ jobs:
         with:
           name: vect-portable-win64
           path: vect-portable-win64.zip
+
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build Tauri app (deb + binary)
+        run: npx tauri build --bundles deb
+
+      - name: Package Portable Linux tar.gz
+        run: |
+          mkdir -p vect-portable-linux-x64/data/Boxes vect-portable-linux-x64/data/themes
+          cp src-tauri/target/release/vect vect-portable-linux-x64/Vect
+          chmod +x vect-portable-linux-x64/Vect
+          cp LICENSE vect-portable-linux-x64/LICENSE
+          cp README.md vect-portable-linux-x64/README.md
+          tar -czf vect-portable-linux-x64.tar.gz vect-portable-linux-x64
+
+      - name: Upload Portable Linux tar.gz artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vect-portable-linux-x64
+          path: vect-portable-linux-x64.tar.gz
+
+      - name: Upload Linux .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vect-linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb

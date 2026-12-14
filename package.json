@@ -1,6 +1,6 @@
 {
   "name": "vect",
-  "version": "0.1.0",
+  "version": "0.3.1",
   "description": "Vect — Fast procedural vector shape generator with local Boxes and Windows 11 multi-format clipboard",
   "license": "MIT",
   "private": true,

@@ -90,8 +90,41 @@ pub fn copy_svg_to_clipboard(svg: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn copy_svg_to_clipboard(svg: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let try_cmd = |bin: &str, args: &[&str]| -> bool {
+        if let Ok(mut child) = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(svg.as_bytes());
+            }
+            return true;
+        }
+        false
+    };
+
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && try_cmd("wl-copy", &["--type", "image/svg+xml"])
+    {
+        return Ok(());
+    }
+
+    if try_cmd("xclip", &["-selection", "clipboard", "-t", "image/svg+xml", "-i"]) {
+        return Ok(());
+    }
+
+    Err("Neither wl-copy nor xclip found; falling back to WebView clipboard.".to_string())
+}
+
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub fn copy_svg_to_clipboard(_svg: &str) -> Result<(), String> {
-    // On macOS/Linux, frontend falls back to navigator.clipboard.writeText / image/svg+xml
-    Err("Native multi-format clipboard is Windows-only; using WebView clipboard.".to_string())
+    Err("Native multi-format clipboard uses WebView fallback on this OS.".to_string())
 }
